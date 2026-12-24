@@ -2,11 +2,14 @@ import SwiftUI
 
 struct MemoryView: View {
     @ObservedObject var model:MemoryModel
+    var skin:CardSkin = .classic
     let close:()->Void
     @Environment(\.colorScheme) var scheme
-    private var tint:Color {
-        if model.isCPU { return Color(nsColor:NSColor(rgb:scheme == .dark ? 0x54e3ba:0x00775d)) }
-        return scheme == .dark ? Color(red:0.71,green:0.65,blue:1) : Color(red:0.32,green:0.26,blue:0.75)
+    private var palette:CardSkin.Palette { skin.palette(dark:scheme == .dark) }
+    private var tint:Color { Color(nsColor:model.isCPU ? palette.cpu:palette.memory) }
+    private var buttonTint:Color {
+        let light=skin.palette(dark:false)
+        return Color(nsColor:model.isCPU ? light.cpu:light.memory)
     }
     private var pressure:Color {
         switch model.overview.pressure {
@@ -35,9 +38,7 @@ struct MemoryView: View {
             }
         }
         .tint(tint)
-        .background(LinearGradient(colors:scheme == .dark
-            ? [Color(nsColor:NSColor(rgb:0x202932)),Color(nsColor:NSColor(rgb:0x161724))]
-            : [Color(nsColor:NSColor(rgb:0xf8fbfe)),Color(nsColor:NSColor(rgb:0xf3f5fc))],
+        .background(LinearGradient(colors:[Color(nsColor:palette.top),Color(nsColor:palette.bottom)],
             startPoint:.topLeading,endPoint:.bottomTrailing))
         .clipShape(RoundedRectangle(cornerRadius:19,style:.continuous))
         .overlay(RoundedRectangle(cornerRadius:19,style:.continuous).strokeBorder(Color.primary.opacity(0.13)))
@@ -59,11 +60,11 @@ struct MemoryView: View {
         let parts=[
             Segment(id:"应用与后台",bytes:memory?.app,color:tint,
                     hint:"应用和后台进程使用的未压缩内存估算值，已扣除可清理部分。"),
-            Segment(id:"系统锁定",bytes:memory?.wired,color:Color(nsColor:NSColor(rgb:dark ? 0xf5ba6f:0xab5b10)),
+            Segment(id:"系统锁定",bytes:memory?.wired,color:Color(nsColor:NSColor(rgb:[.dials,.terminal,.turbine,.peak,.racing].contains(skin) ? (dark ? 0xbda4ff:0x773bcc):(dark ? 0xf5ba6f:0xab5b10))),
                     hint:"系统和驱动需要留在物理内存中的部分，也叫联动内存。"),
             Segment(id:"已压缩",bytes:memory?.compressed,color:Color(nsColor:NSColor(rgb:dark ? 0x6bbdff:0x2375c1)),
                     hint:"压缩数据实际占用的物理内存，已经算进整机已用量。"),
-            Segment(id:"剩余",bytes:memory?.remaining,color:Color(nsColor:NSColor(rgb:dark ? 0x57d8bb:0x008164)),
+            Segment(id:"剩余",bytes:memory?.remaining,color:Color(nsColor:NSColor(rgb:skin == .needle ? (dark ? 0xc6a8ff:0x7644b1):(dark ? 0x57d8bb:0x008164))),
                     hint:"总内存减去整机已用量，包含可回收的文件缓存。")
         ]
         return VStack(spacing:10) {
@@ -133,7 +134,7 @@ struct MemoryView: View {
         }
         let parts:[(String,Double?,Color)]=[
             ("用户",r.distribution?.user,tint),
-            ("系统",r.distribution?.system,Color(nsColor:NSColor(rgb:scheme == .dark ? 0xf5ba6f:0xa7540c))),
+            ("系统",r.distribution?.system,Color(nsColor:NSColor(rgb:[.sunset,.blade,.needle].contains(skin) ? (scheme == .dark ? 0x88daff:0x096fa8):(scheme == .dark ? 0xf5ba6f:0xa7540c)))),
             ("空闲",r.distribution?.idle,Color.secondary)
         ]
         return VStack(alignment:.leading,spacing:10) {
@@ -339,7 +340,7 @@ struct MemoryView: View {
                 }
                 Spacer()
                 Button("退出所选…",action:model.prepareQuit).buttonStyle(.borderedProminent).controlSize(.large)
-                    .tint(model.isCPU ? Color(nsColor:NSColor(rgb:0x00775d)):Color(red:0.39,green:0.32,blue:0.79))
+                    .tint(buttonTint)
                     .disabled(model.selected.isEmpty || model.busy)
             }
         }.padding(.horizontal,18).padding(.vertical,10)

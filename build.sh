@@ -15,7 +15,7 @@ trap 'rm -rf "$tmp"' EXIT
 app="$tmp/$appName"
 res="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$res"
-swiftc -O -target arm64-apple-macos14.0 Metrics.swift Card.swift Login.swift MemoryProcesses.swift ProcessCPU.swift MemoryLabels.swift MemoryModel.swift MemoryView.swift MemoryPanel.swift Desktop.swift -o "$app/Contents/MacOS/LocalMonitor"
+swiftc -O -target arm64-apple-macos14.0 Metrics.swift Card.swift CardStyles.swift CardGallery.swift Login.swift MemoryProcesses.swift ProcessCPU.swift MemoryLabels.swift MemoryModel.swift MemoryView.swift MemoryPanel.swift Desktop.swift -o "$app/Contents/MacOS/LocalMonitor"
 cp LICENSE NOTICE.md Resources/{NodeOutfit-Black.ttf,OFL.txt,Node-LICENSE,Strata-MIT.txt,Monitor.icns} "$res/"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -27,8 +27,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>LocalMonitor</string>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>7</string>
-<key>CFBundleShortVersionString</key><string>1.5.1</string>
+<key>CFBundleVersion</key><string>11</string>
+<key>CFBundleShortVersionString</key><string>1.9</string>
 <key>CFBundleIconFile</key><string>Monitor.icns</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>

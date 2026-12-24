@@ -1,7 +1,11 @@
 import AppKit
 
 @MainActor final class MonitorDesk: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
-    let prefs=UserDefaults.standard
+    let prefs:UserDefaults
+    init(prefs:UserDefaults = .standard) {
+        self.prefs=prefs
+        super.init()
+    }
     let metrics=Metrics()
     lazy var card=Card(metrics)
     var panel:NSPanel!
@@ -12,6 +16,8 @@ import AppKit
     var interval = 2
     var pinned = false
     var style = 0
+    private var skinMenu=NSMenu()
+    private(set) var selectedSkin=CardSkin.sunset
     var previewGeneration=0
     var frames=0
     var testing: URL?
@@ -25,6 +31,7 @@ import AppKit
         let saved=prefs.integer(forKey:"seconds")
         if [1,2,5].contains(saved) {interval=saved}
         style=prefs.integer(forKey:"style")
+        restoreSkin()
         pinned=prefs.bool(forKey:"pinned")
         card.layout=Card.Layout(rawValue:prefs.integer(forKey:"layout")) ?? .narrow
         panel=NSPanel(contentRect:card.bounds,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
@@ -45,7 +52,15 @@ import AppKit
         options.autoenablesItems=false
         card.showOptions={ [weak self] event in
             guard let self else {return}
-            NSMenu.popUpContextMenu(self.options,with:event,for:self.card)
+            if let event {
+                NSMenu.popUpContextMenu(self.options,with:event,for:self.card)
+            } else {
+                self.options.popUp(positioning:nil,at:.init(x:self.card.bounds.maxX-18,y:self.card.bounds.maxY-12),in:self.card)
+            }
+        }
+        card.changeSkin={ [weak self] step in
+            guard let self else {return}
+            self.chooseSkin(self.selectedSkin.advanced(by:step))
         }
         card.afterDrag={ [weak self] in
             self?.listPanel.dismiss()
@@ -102,7 +117,7 @@ import AppKit
     func verify(_ name:String) {
         guard let testing else {return}
         let r=metrics.latest
-        let info="ticks=\(frames) at=\(r.date) layout=\(card.layout) cpu=\(percentValue(r.cpu))% memory=\(percentValue(r.memFraction))% used=\(gb(r.used)) pressure=\(r.pressure.text) compressed=\(gb(r.compressed)) swap=\(gb(r.swap)) heat=\(r.heatText) interval=\(interval) history=\(metrics.history.count) frame=\(panel.frame) level=\(panel.level.rawValue) visible=\(panel.isVisible) login=\(Login.enabled) app=\(Bundle.main.bundlePath)"
+        let info="ticks=\(frames) at=\(r.date) layout=\(card.layout) skin=\(card.skin) cpu=\(percentValue(r.cpu))% memory=\(percentValue(r.memFraction))% used=\(gb(r.used)) pressure=\(r.pressure.text) compressed=\(gb(r.compressed)) swap=\(gb(r.swap)) heat=\(r.heatText) interval=\(interval) history=\(metrics.history.count) frame=\(panel.frame) level=\(panel.level.rawValue) visible=\(panel.isVisible) login=\(Login.enabled) app=\(Bundle.main.bundlePath)"
         try? info.write(to:testing.appendingPathComponent(name+".txt"),atomically:true,encoding:.utf8)
         guard name != "initial" else {return}
         card.displayIfNeeded()
@@ -130,8 +145,36 @@ import AppKit
         let load=r.load.map{String(format:"%.2f",$0)} ?? "—"
         bar.button?.toolTip="Mac · "+Metrics.chip+"\nCPU "+percentValue(r.cpu)+"% · 1 分钟负载 "+load+"\n内存 "+gb(r.used)+" · 压力"+r.pressure.text
     }
+    func restoreSkin(){
+        if let id=prefs.object(forKey:"cardSkin") as? Int, [5,6,7,9,10,11].contains(id) {
+            prefs.set(CardSkin.racing.rawValue,forKey:"cardSkin")
+        }
+        selectedSkin=(prefs.object(forKey:"cardSkin") as? Int).flatMap(CardSkin.init(rawValue:)) ?? .sunset
+        card.skin=selectedSkin
+        listPanel.skin=selectedSkin
+    }
+    func chooseSkin(_ skin:CardSkin){
+        selectedSkin=skin
+        prefs.set(skin.rawValue,forKey:"cardSkin")
+        card.skin=skin
+        listPanel.skin=skin
+        card.update()
+    }
+    @objc func setSkin(_ item:NSMenuItem){
+        guard let skin=CardSkin(rawValue:item.tag) else {return}
+        chooseSkin(skin)
+    }
+    func menu(_ menu:NSMenu,willHighlight item:NSMenuItem?) {
+        guard menu === skinMenu else {return}
+        card.skin=item.flatMap {CardSkin(rawValue:$0.tag)} ?? selectedSkin
+    }
+    func menuDidClose(_ menu:NSMenu) {
+        if menu === skinMenu || menu === options {card.skin=selectedSkin}
+    }
     func updateStyle(){
+        let previous=card.dark
         card.dark=style==0 || (style==2 && NSApp.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua)
+        if previous != card.dark {listPanel.setAppearance(dark:card.dark)}
         card.needsDisplay=true
     }
     func setLevel(){
@@ -254,6 +297,17 @@ import AppKit
         if !pinned {item("显示在最前 12 秒",#selector(temporary))}
         item("始终置顶",#selector(togglePinned),pinned)
         item("移回桌面左上角",#selector(homePosition))
+        menu.addItem(.separator())
+        skinMenu=NSMenu(title:"界面风格")
+        skinMenu.delegate=self
+        skinMenu.autoenablesItems=false
+        for skin in CardSkin.allCases {
+            let row=item(skin.title,#selector(setSkin(_:)),skin==selectedSkin,skin.rawValue,in:skinMenu)
+            row.image=NSImage(systemSymbolName:skin.icon,accessibilityDescription:nil)
+        }
+        let skins=item("界面风格",nil)
+        skins.submenu=skinMenu
+        skins.isEnabled=true
         let layouts=NSMenu()
         for layout in Card.Layout.allCases {
             let size=layout.dimensions
@@ -277,6 +331,7 @@ import AppKit
     @objc func quit(){ NSApp.terminate(nil) }
 }
 
+#if !STYLE_TESTS
 @main struct Main {
     @MainActor static func main(){
         if CommandLine.arguments.contains("--enable-login") {
@@ -299,3 +354,4 @@ import AppKit
         withExtendedLifetime(delegate){app.run()}
     }
 }
+#endif

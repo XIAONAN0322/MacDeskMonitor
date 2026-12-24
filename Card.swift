@@ -40,7 +40,18 @@ func gb(_ number: Double?) -> String {
         }
     }
     let data:Metrics
-    var showOptions: ((NSEvent)->Void)?
+    var showOptions: ((NSEvent?)->Void)?
+    var changeSkin: ((Int)->Void)?
+    private var scroll=StyleScroll()
+    var skin:CardSkin = .sunset {
+        didSet {
+            guard oldValue != skin else {return}
+            window?.invalidateCursorRects(for:self)
+            updateButtonFrames()
+            needsDisplay=true
+        }
+    }
+    private let optionsButton=MetricButton()
     var openRanking: ((Ranking)->Void)?
     private let cpuButton=MetricButton()
     private let memoryButton=MetricButton()
@@ -49,7 +60,8 @@ func gb(_ number: Double?) -> String {
     var dark = true
     private var numberFont: NSFont?
     var cpuArea:NSRect {
-        layout == .narrow ? NSRect(x:3,y:3,width:bounds.width-6,height:53)
+        if layout == .wide && skin.usesRows {return NSRect(x:3,y:3,width:bounds.width-6,height:42)}
+        return layout == .narrow ? NSRect(x:3,y:3,width:bounds.width-6,height:53)
                           : NSRect(x:3,y:3,width:bounds.width/2-3,height:85)
     }
     func ranking(at point:NSPoint)->Ranking? {
@@ -58,7 +70,8 @@ func gb(_ number: Double?) -> String {
         return nil
     }
     var memoryArea:NSRect {
-        layout == .narrow ? NSRect(x:3,y:56,width:bounds.width-6,height:53)
+        if layout == .wide && skin.usesRows {return NSRect(x:3,y:45,width:bounds.width-6,height:43)}
+        return layout == .narrow ? NSRect(x:3,y:56,width:bounds.width-6,height:53)
                           : NSRect(x:bounds.midX,y:3,width:bounds.width/2-3,height:85)
     }
     private var menuArea:NSRect {
@@ -86,9 +99,18 @@ func gb(_ number: Double?) -> String {
     }
     private func updateButtonFrames() {
         // Accessibility uses unflipped parent coordinates.
-        for (button,area) in [(cpuButton,cpuArea),(memoryButton,memoryArea)] {
+        for (button,area) in [(cpuButton,cpuArea),(memoryButton,memoryArea),(optionsButton,menuArea)] {
             button.setAccessibilityFrameInParentSpace(NSRect(x:area.minX,y:bounds.height-area.maxY,
                                                               width:area.width,height:area.height))
+        }
+    }
+    override func scrollWheel(with event:NSEvent) {
+        guard event.modifierFlags.intersection([.control,.command,.option,.shift]).isEmpty,
+              event.momentumPhase.isEmpty,
+              bounds.contains(convert(event.locationInWindow,from:nil)) else {return}
+        if let step=scroll.step(x:event.scrollingDeltaX,y:event.scrollingDeltaY,
+                                precise:event.hasPreciseScrollingDeltas,phase:event.phase,time:event.timestamp) {
+            changeSkin?(step)
         }
     }
     override func rightMouseDown(with event:NSEvent){showOptions?(event)}
@@ -108,7 +130,7 @@ func gb(_ number: Double?) -> String {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("本机监控")
-        for (button,label) in [(cpuButton,"查看 CPU 占用"),(memoryButton,"查看内存占用")] {
+        for (button,label) in [(cpuButton,"查看 CPU 占用"),(memoryButton,"查看内存占用"),(optionsButton,"本机监控选项")] {
             button.setAccessibilityParent(self)
             button.setAccessibilityRole(.button)
             button.setAccessibilityLabel(label)
@@ -117,19 +139,22 @@ func gb(_ number: Double?) -> String {
         }
         cpuButton.action={ [weak self] in self?.openRanking?(.cpu) }
         memoryButton.action={ [weak self] in self?.openRanking?(.memory) }
-        setAccessibilityChildren([cpuButton,memoryButton])
+        optionsButton.action={ [weak self] in
+            DispatchQueue.main.async { [weak self] in self?.showOptions?(nil) }
+        }
+        setAccessibilityChildren([cpuButton,memoryButton,optionsButton])
         updateButtonFrames()
         toolTip="单击 CPU 或内存看排名，拖动调整位置，右键打开菜单。"
     }
     required init?(coder: NSCoder){fatalError()}
-    private func paint(_ day:Int,_ night:Int) ->NSColor { NSColor(rgb:dark ? night:day) }
-    private var ink:NSColor {paint(0x111923,0xf5f8fc)}
-    private var sub:NSColor {paint(0x506070,0xbac5d1)}
+    func paint(_ day:Int,_ night:Int) ->NSColor { NSColor(rgb:dark ? night:day) }
+    var ink:NSColor {paint(0x111923,0xf5f8fc)}
+    var sub:NSColor {paint(0x506070,0xbac5d1)}
     private var teal:NSColor {paint(0x007961,0x54e3ba)}
     private var violet:NSColor {paint(0x5248c4,0xb1a5ff)}
-    private var rule:NSColor { ink.withAlphaComponent(dark ? 0.11:0.10) }
-    private var track:NSColor { ink.withAlphaComponent(dark ? 0.13:0.10) }
-    private var accent:NSColor {
+    var rule:NSColor { ink.withAlphaComponent(dark ? 0.11:0.10) }
+    var track:NSColor { ink.withAlphaComponent(dark ? 0.13:0.10) }
+    var accent:NSColor {
         switch data.latest.pressure {
         case .normal: return teal
         case .warning: return paint(0x945000,0xffc86b)
@@ -137,7 +162,7 @@ func gb(_ number: Double?) -> String {
         case .unknown:return sub
         }
     }
-    private var thermalColor:NSColor {
+    var thermalColor:NSColor {
         switch data.latest.heat {
         case .nominal: return teal
         case .fair: return paint(0x945000,0xffc86b)
@@ -146,31 +171,32 @@ func gb(_ number: Double?) -> String {
         @unknown default: return sub
         }
     }
-    private func fill(_ box:NSRect,_ color:NSColor,_ r:CGFloat=0) {
+    func fill(_ box:NSRect,_ color:NSColor,_ r:CGFloat=0) {
         color.setFill()
         NSBezierPath(roundedRect:box,xRadius:r,yRadius:r).fill()
     }
-    @discardableResult private func text(_ value:String,_ x:CGFloat,_ y:CGFloat,_ font:NSFont,_ color:NSColor,right:Bool=false) ->CGFloat {
+    @discardableResult func text(_ value:String,_ x:CGFloat,_ y:CGFloat,_ font:NSFont,_ color:NSColor,right:Bool=false) ->CGFloat {
         let attrs:[NSAttributedString.Key:Any]=[.font:font,.foregroundColor:color]
         let width=(value as NSString).size(withAttributes:attrs).width
         (value as NSString).draw(at:NSPoint(x:right ? x-width:x,y:y), withAttributes:attrs)
         return width
     }
-    private func sf(_ name:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,_ color:NSColor){
+    func sf(_ name:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,_ color:NSColor){
         let cfg=NSImage.SymbolConfiguration(pointSize:size,weight:.medium).applying(.init(paletteColors:[color]))
         guard let im=NSImage(systemSymbolName:name,accessibilityDescription:nil)?.withSymbolConfiguration(cfg) else {return}
         let w=im.size.width,h=im.size.height
         im.draw(in:NSRect(x:x-w*0.5,y:y-h*0.5,width:w,height:h),from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil)
     }
-    private func graph(_ rect:NSRect) {
+    func graph(_ rect:NSRect, color:NSColor?=nil, grid:Bool=true, dot:Bool=true, cpu:Bool=true) {
+        let teal=color ?? self.teal
         let samples=data.history
         guard let end=samples.last?.date else {return}
         let pts=samples.compactMap { r -> NSPoint? in
-            guard let busy=r.cpu else {return nil}
+            guard let busy=cpu ? r.cpu:r.memFraction else {return nil}
             return NSPoint(x:rect.maxX - min(1,max(0,end.timeIntervalSince(r.date)/60))*rect.width,
                            y:rect.maxY - CGFloat(busy)*rect.height)
         }
-        for k in 0...2 {
+        for k in 0...2 where grid {
             let y=rect.minY+CGFloat(k)*rect.height/2
             fill(NSRect(x:rect.minX,y:y,width:rect.width,height:0.65),ink.withAlphaComponent(k==2 ? 0.13:0.06))
         }
@@ -189,6 +215,7 @@ func gb(_ number: Double?) -> String {
         }
         line.lineWidth=1.8; line.lineJoinStyle = .round; line.lineCapStyle = .round
         teal.setStroke(); line.stroke()
+        guard dot else {return}
         fill(.init(x:last.x-4,y:last.y-4,width:8,height:8),teal.withAlphaComponent(0.19),4)
         fill(.init(x:last.x-2,y:last.y-2,width:4,height:4),teal,2)
     }
@@ -233,9 +260,12 @@ func gb(_ number: Double?) -> String {
         }
     }
     override func draw(_ dirtyRect:NSRect) {
-        let r=data.latest
+        if skin == .classic {drawClassic()} else {drawStyle()}
+        drawFooter()
+    }
+    private func drawClassic() {
         let narrow=layout == .narrow
-        let w=bounds.width, h=bounds.height
+        let w=bounds.width
         let edge=NSBezierPath(roundedRect:bounds.insetBy(dx:0.5,dy:0.5),xRadius:16,yRadius:16)
         NSGradient(starting:paint(0xf8fbfe,0x202a32),ending:paint(0xf3f5fc,0x151723))?.draw(in:edge,angle:34)
         NSColor.white.withAlphaComponent(dark ? 0.17:0.88).setStroke()
@@ -246,11 +276,20 @@ func gb(_ number: Double?) -> String {
         metric(false,x:narrow ? 12:w/2+10,y:narrow ? 61:10,width:column)
         if !narrow {fill(.init(x:w/2,y:12,width:0.65,height:68),rule)}
         fill(.init(x:12,y:narrow ? 108:88,width:w-24,height:0.65),rule)
+    }
+    private func drawFooter() {
+        let r=data.latest
+        let narrow=layout == .narrow
+        let w=bounds.width,h=bounds.height
+        let sub=skin == .classic ? self.sub:ink.withAlphaComponent(0.79)
         let label=NSFont.systemFont(ofSize:11,weight:.medium)
-        let amount=NSFont.monospacedDigitSystemFont(ofSize:11,weight:.semibold)
+        let amount=skin == .terminal ? NSFont.monospacedSystemFont(ofSize:10.5,weight:.semibold)
+                                     : NSFont.monospacedDigitSystemFont(ofSize:11,weight:.semibold)
         func foot(_ key:String,_ value:String,_ x:CGFloat,_ y:CGFloat) {
             text(key,x,y,label,sub)
-            text(value,x+28,y,amount,ink)
+            let room:CGFloat = narrow ? 60:54
+            let width=(value as NSString).size(withAttributes:[.font:amount]).width
+            text(value,x+26,y,width > room ? amount.withSize(amount.pointSize*room/width):amount,ink)
         }
         if narrow {
             foot("压缩",gb(r.compressed),13,113)
@@ -272,8 +311,15 @@ func gb(_ number: Double?) -> String {
         let usage=percentValue(r.memFraction)+"%（"+gb(r.used)+" / "+String(Int(Metrics.total.rounded()))+" GB）"
         cpuButton.setAccessibilityValue(percentValue(r.cpu)+"%，热状态"+r.heatText)
         memoryButton.setAccessibilityValue(usage+"，压力"+r.pressure.text)
-        setAccessibilityValue("CPU "+percentValue(r.cpu)+"%，内存 "+usage+"，内存压力"+r.pressure.text+"，已压缩 "+gb(r.compressed)+"，交换 "+gb(r.swap)+"，热状态"+r.heatText)
-        toolTip="Mac · "+Metrics.chip+"   内存 "+usage+"\n单击 CPU 或内存看占用前 15 项，双击 CPU 打开活动监视器。"
+        var peakHint=""
+        if skin == .peak {
+            let c=minutePeak(data.history,cpu:true).map {percentValue($0)+"%"} ?? "—"
+            let m=minutePeak(data.history,cpu:false).map {percentValue($0)+"%"} ?? "—"
+            peakHint="\n最近 60 秒峰值，CPU "+c+"，内存 "+m
+        }
+        setAccessibilityValue("CPU "+percentValue(r.cpu)+"%，内存 "+usage+"，内存压力"+r.pressure.text+"，已压缩 "+gb(r.compressed)+"，交换 "+gb(r.swap)+"，热状态"+r.heatText+peakHint)
+        optionsButton.setAccessibilityValue("界面风格 · "+skin.title)
+        toolTip="Mac · "+Metrics.chip+"   内存 "+usage+"\n单击 CPU 或内存看占用前 15 项，双击 CPU 打开活动监视器。\n在卡片上滚动切换风格，点「…」选择。当前为"+skin.title+"。"+peakHint
         needsDisplay=true
     }
     func snapshot(_ url:URL) throws {

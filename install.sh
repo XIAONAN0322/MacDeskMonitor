@@ -41,12 +41,12 @@ if [[ "$mode" == source ]]; then
 else
     printf '%s\n' '正在核验 Apple Silicon 应用压缩包…'
     /usr/bin/shasum -a 256 -c SHA256SUMS
-    /usr/bin/ditto -x -k MacDeskMonitor-1.5.1-arm64.zip "$temp"
+    /usr/bin/ditto -x -k MacDeskMonitor-1.9-arm64.zip "$temp"
 fi
 [[ -d "$staged" && ! -L "$staged" && -x "$staged/Contents/MacOS/LocalMonitor" ]] || fail '应用包不完整。'
 /usr/bin/codesign --verify --deep --strict "$staged"
 [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$staged/Contents/Info.plist")" == local.macwinstation.NodeMac ]] || fail '应用标识与预期不符。'
-[[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$staged/Contents/Info.plist")" == 1.5.1 ]] || fail '版本与预期不符。'
+[[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$staged/Contents/Info.plist")" == 1.9 ]] || fail '版本与预期不符。'
 [[ ! -e "$app" && ! -L "$app" ]] || fail '目标路径已被占用。'
 /bin/mv -n "$staged" "$app"
 [[ ! -e "$staged" ]] || fail '安装未完成。'

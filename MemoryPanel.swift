@@ -26,6 +26,16 @@ private final class DetailPanel:NSPanel {
 @MainActor final class MemoryPanel:NSObject {
     private(set) var model=MemoryModel()
     private var detail:DetailPanel?
+    var skin:CardSkin = .classic {
+        didSet {
+            if skin != oldValue, let view=detail?.contentView as? NSHostingView<MemoryView> {
+                view.rootView.skin=skin
+            }
+        }
+    }
+    func setAppearance(dark:Bool) {
+        detail?.appearance=NSAppearance(named:dark ? .darkAqua:.aqua)
+    }
     private var localClick:Any?
     private var externalClick:Any?
     private var activation: NSObjectProtocol?
@@ -68,7 +78,7 @@ private final class DetailPanel:NSPanel {
             guard let self else {return}
             if self.model.confirmation.isEmpty {self.dismiss()} else {self.model.cancelQuit()}
         }
-        let content=MemoryView(model:model,close:{ [weak self] in self?.dismiss() })
+        let content=MemoryView(model:model,skin:skin,close:{ [weak self] in self?.dismiss() })
         let hosted=NSHostingView(rootView:content)
         hosted.sizingOptions=[]
         hosted.frame=NSRect(origin:.zero,size:size)
