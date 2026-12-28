@@ -48,6 +48,7 @@ struct MemoryItem: Identifiable {
 
     @Published private(set) var items=[MemoryItem]()
     @Published private(set) var overview=Reading()
+    @Published var temperature: CPUTemperature?
     @Published private(set) var onlyApps=false
     @Published var expanded:ProcessKey?
     @Published var showAccounting=false
@@ -100,7 +101,8 @@ struct MemoryItem: Identifiable {
             var previous:[ProcessMemory]?
             var lastReading:Date?
             while !Task.isCancelled {
-                if cpu || self?.confirmation.isEmpty==true {
+                guard self != nil else { return }
+                if self?.confirmation.isEmpty == true && (!cpu || self?.selected.isEmpty == true) {
                     let baseline=previous
                     let data=await Task.detached(priority:.userInitiated) {
                         let current=ProcessMemory.readAll(cpu:cpu)
@@ -120,6 +122,11 @@ struct MemoryItem: Identifiable {
                         }
                     }
                     self?.update(data,overview:reading)
+                } else if previous != nil {
+                    // Don't poll every process while the user is reviewing a frozen list.
+                    previous=nil
+                    lastReading=nil
+                    system.reset()
                 }
                 try? await Task.sleep(for:.seconds(cpu ? 2:3))
             }

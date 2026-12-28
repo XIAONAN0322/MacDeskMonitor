@@ -43,6 +43,38 @@ func gb(_ number: Double?) -> String {
     var showOptions: ((NSEvent?)->Void)?
     var changeSkin: ((Int)->Void)?
     private var scroll=StyleScroll()
+    private var swipe=StyleScroll()
+    private var gestureAxis:Int?
+    var onFlip:(()->Void)?
+    var onSignal:((SignalMode)->Void)?
+    var signals=false {
+        didSet {
+            guard signals != oldValue else {return}
+            rebuildButtons()
+            needsDisplay=true
+            update()
+        }
+    }
+    var watch=WatchResult()
+    private var ignored=Set<CPUIncident.Key>()
+    var incident:CPUIncident? {watch.incidents.first{!ignored.contains($0.key)}}
+    var hasIgnored:Bool {!ignored.isEmpty}
+    var showsAlert:Bool {signals || incident != nil}
+    func apply(_ result:WatchResult) {
+        let old=showsAlert
+        watch=result
+        if !ignored.isEmpty {ignored.formIntersection(result.incidents.map(\.key))}
+        if old != showsAlert {rebuildButtons()}
+    }
+    func ignore(_ key:CPUIncident.Key?) {
+        let old=showsAlert
+        if let key {if watch.incidents.contains(where:{$0.key==key}) {ignored.insert(key)}}
+        else {ignored.removeAll()}
+        if old != showsAlert {rebuildButtons()}
+        update()
+    }
+    private let alertButton=MetricButton()
+    private let flipButton=MetricButton()
     var skin:CardSkin = .sunset {
         didSet {
             guard oldValue != skin else {return}
@@ -57,7 +89,9 @@ func gb(_ number: Double?) -> String {
     private let memoryButton=MetricButton()
     var openActivity: (()->Void)?
     var afterDrag: (()->Void)?
-    var dark = true
+    private var symbols = [String:(CGFloat,NSColor,NSImage)]()
+    private var lastFooter: String?
+    var dark = true { didSet { if dark != oldValue { needsDisplay=true } } }
     private var numberFont: NSFont?
     var cpuArea:NSRect {
         if layout == .wide && skin.usesRows {return NSRect(x:3,y:3,width:bounds.width-6,height:42)}
@@ -74,9 +108,20 @@ func gb(_ number: Double?) -> String {
         return layout == .narrow ? NSRect(x:3,y:56,width:bounds.width-6,height:53)
                           : NSRect(x:bounds.midX,y:3,width:bounds.width/2-3,height:85)
     }
-    private var menuArea:NSRect {
-        NSRect(x:bounds.width-34,y:bounds.height-(layout == .narrow ? 39:29),width:32,height:30)
+    var menuArea:NSRect {
+        NSRect(x:bounds.width-(narrow ? 32:26),y:narrow ? 130:89,width:narrow ? 32:26,height:narrow ? 24:27)
     }
+    var pagerArea:NSRect {
+        NSRect(x:bounds.width-(narrow ? 34:58),y:narrow ? 109:89,width:narrow ? 34:32,height:narrow ? 21:27)
+    }
+    var alertArea:NSRect {
+        NSRect(x:3,y:bottomLine+1,width:pagerArea.minX-3,height:bounds.height-bottomLine-1)
+    }
+    func metricAction(_ rank:Ranking) {
+        if signals {onSignal?(rank == .cpu ? .network:.power)}
+        else {openRanking?(rank)}
+    }
+    func isDetail(_ p:NSPoint)->Bool {ranking(at:p) != nil || (showsAlert && alertArea.contains(p))}
     override var isFlipped: Bool {true}
     override var isOpaque: Bool {false}
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {true}
@@ -84,12 +129,14 @@ func gb(_ number: Double?) -> String {
         let pt=convert(event.locationInWindow,from:nil)
         if menuArea.contains(pt) || event.modifierFlags.contains(.control) {showOptions?(event); return}
         let target=ranking(at:pt)
-        if event.clickCount>=2 {if target != .memory {openActivity?()};return}
+        if event.clickCount>=2 && !signals && target == .cpu {openActivity?();return}
         // A drag beginning on either chart still moves the card.
         while let next=window?.nextEvent(matching:[.leftMouseUp,.leftMouseDragged]) {
             let end=convert(next.locationInWindow,from:nil)
             if next.type == .leftMouseUp {
-                if let target, ranking(at:end)==target {openRanking?(target)}
+                if pagerArea.contains(pt),pagerArea.contains(end) {onFlip?()}
+                else if showsAlert,alertArea.contains(pt),alertArea.contains(end) {onSignal?(.watch)}
+                else if let target, ranking(at:end)==target {metricAction(target)}
                 return
             }
             if hypot(end.x-pt.x,end.y-pt.y)>=3 {break}
@@ -97,9 +144,19 @@ func gb(_ number: Double?) -> String {
         window?.performDrag(with:event)
         afterDrag?()
     }
+    private func rebuildButtons() {
+        cpuButton.setAccessibilityLabel(signals ? "查看实时网速":"查看 CPU 占用")
+        memoryButton.setAccessibilityLabel(signals ? "查看电池与功耗":"查看内存占用")
+        flipButton.setAccessibilityLabel(signals ? "翻到 CPU 与内存":"翻到网速与电池")
+        var children=[cpuButton,memoryButton]
+        if showsAlert {children.append(alertButton)}
+        setAccessibilityChildren(children+[flipButton,optionsButton])
+        updateButtonFrames()
+        window?.invalidateCursorRects(for:self)
+    }
     private func updateButtonFrames() {
         // Accessibility uses unflipped parent coordinates.
-        for (button,area) in [(cpuButton,cpuArea),(memoryButton,memoryArea),(optionsButton,menuArea)] {
+        for (button,area) in [(cpuButton,cpuArea),(memoryButton,memoryArea),(optionsButton,menuArea),(flipButton,pagerArea),(alertButton,alertArea)] {
             button.setAccessibilityFrameInParentSpace(NSRect(x:area.minX,y:bounds.height-area.maxY,
                                                               width:area.width,height:area.height))
         }
@@ -108,6 +165,14 @@ func gb(_ number: Double?) -> String {
         guard event.modifierFlags.intersection([.control,.command,.option,.shift]).isEmpty,
               event.momentumPhase.isEmpty,
               bounds.contains(convert(event.locationInWindow,from:nil)) else {return}
+        if event.phase.contains(.began) || event.phase.isEmpty {gestureAxis=nil}
+        if gestureAxis==nil && max(abs(event.scrollingDeltaX),abs(event.scrollingDeltaY))>0 {
+            gestureAxis=abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY) ? 1:0
+        }
+        if gestureAxis==1 {
+            if swipe.step(x:event.scrollingDeltaY,y:event.scrollingDeltaX,precise:event.hasPreciseScrollingDeltas,phase:event.phase,time:event.timestamp) != nil {onFlip?()}
+            return
+        }
         if let step=scroll.step(x:event.scrollingDeltaX,y:event.scrollingDeltaY,
                                 precise:event.hasPreciseScrollingDeltas,phase:event.phase,time:event.timestamp) {
             changeSkin?(step)
@@ -116,6 +181,8 @@ func gb(_ number: Double?) -> String {
     override func rightMouseDown(with event:NSEvent){showOptions?(event)}
     override func resetCursorRects(){
         super.resetCursorRects()
+        addCursorRect(pagerArea,cursor:.pointingHand)
+        if showsAlert {addCursorRect(alertArea,cursor:.pointingHand)}
         addCursorRect(menuArea,cursor:.pointingHand)
         addCursorRect(cpuArea,cursor:.pointingHand)
         addCursorRect(memoryArea,cursor:.pointingHand)
@@ -130,20 +197,21 @@ func gb(_ number: Double?) -> String {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("本机监控")
-        for (button,label) in [(cpuButton,"查看 CPU 占用"),(memoryButton,"查看内存占用"),(optionsButton,"本机监控选项")] {
+        for (button,label) in [(cpuButton,"查看 CPU 占用"),(memoryButton,"查看内存占用"),(optionsButton,"本机监控选项"),(flipButton,"翻页"),(alertButton,"查看异常进程提醒")] {
             button.setAccessibilityParent(self)
             button.setAccessibilityRole(.button)
             button.setAccessibilityLabel(label)
             button.setAccessibilityEnabled(true)
             button.setAccessibilityElement(true)
         }
-        cpuButton.action={ [weak self] in self?.openRanking?(.cpu) }
-        memoryButton.action={ [weak self] in self?.openRanking?(.memory) }
+        cpuButton.action={ [weak self] in self?.metricAction(.cpu) }
+        memoryButton.action={ [weak self] in self?.metricAction(.memory) }
         optionsButton.action={ [weak self] in
             DispatchQueue.main.async { [weak self] in self?.showOptions?(nil) }
         }
-        setAccessibilityChildren([cpuButton,memoryButton,optionsButton])
-        updateButtonFrames()
+        flipButton.action={ [weak self] in self?.onFlip?() }
+        alertButton.action={ [weak self] in self?.onSignal?(.watch) }
+        rebuildButtons()
         toolTip="单击 CPU 或内存看排名，拖动调整位置，右键打开菜单。"
     }
     required init?(coder: NSCoder){fatalError()}
@@ -182,8 +250,15 @@ func gb(_ number: Double?) -> String {
         return width
     }
     func sf(_ name:String,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,_ color:NSColor){
-        let cfg=NSImage.SymbolConfiguration(pointSize:size,weight:.medium).applying(.init(paletteColors:[color]))
-        guard let im=NSImage(systemSymbolName:name,accessibilityDescription:nil)?.withSymbolConfiguration(cfg) else {return}
+        let im:NSImage
+        if let (scale,tint,symbol)=symbols[name], size==scale && color==tint {
+            im=symbol
+        } else {
+            let cfg=NSImage.SymbolConfiguration(pointSize:size,weight:.medium).applying(.init(paletteColors:[color]))
+            guard let symbol=NSImage(systemSymbolName:name,accessibilityDescription:nil)?.withSymbolConfiguration(cfg) else {return}
+            if name=="cpu" || name=="memorychip" || name=="ellipsis" { symbols[name]=(size,color,symbol) }
+            im=symbol
+        }
         let w=im.size.width,h=im.size.height
         im.draw(in:NSRect(x:x-w*0.5,y:y-h*0.5,width:w,height:h),from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil)
     }
@@ -239,11 +314,12 @@ func gb(_ number: Double?) -> String {
         let narrow=layout == .narrow
         let tint=cpu ? teal:violet
         let value=cpu ? r.cpu:r.memFraction
-        let health=cpu ? "热状态"+r.heatText : "压力"+r.pressure.text
+        let health=self.health(cpu)
         let color=cpu ? thermalColor:accent
         sf(cpu ? "cpu":"memorychip",x+6.5,y+7,12,tint)
         text(cpu ? "CPU":"内存",x+17,y-0.5,.systemFont(ofSize:12,weight:.semibold),ink)
-        text(health,x+width,y+0.5,.systemFont(ofSize:10.5,weight:.medium),color,right:true)
+        let statusSize: CGFloat = cpu && !narrow && health.count > 7 ? 9.5:10.5
+        drawHealth(cpu,x+width,y+0.5,.systemFont(ofSize:statusSize,weight:.medium),color,right:true)
         let digits=percentValue(value)
         let pointSize:CGFloat=narrow ? (digits.count==3 ? 21:24):28
         let numeric=numberFont?.withSize(pointSize) ?? NSFont.monospacedDigitSystemFont(ofSize:pointSize,weight:.bold)
@@ -260,8 +336,8 @@ func gb(_ number: Double?) -> String {
         }
     }
     override func draw(_ dirtyRect:NSRect) {
-        if skin == .classic {drawClassic()} else {drawStyle()}
-        drawFooter()
+        if !signals && skin == .classic {drawClassic()} else {drawStyle()}
+        if dirtyRect.maxY>bottomLine { drawFooter() }
     }
     private func drawClassic() {
         let narrow=layout == .narrow
@@ -280,17 +356,20 @@ func gb(_ number: Double?) -> String {
     private func drawFooter() {
         let r=data.latest
         let narrow=layout == .narrow
-        let w=bounds.width,h=bounds.height
+        
         let sub=skin == .classic ? self.sub:ink.withAlphaComponent(0.79)
         let label=NSFont.systemFont(ofSize:11,weight:.medium)
         let amount=skin == .terminal ? NSFont.monospacedSystemFont(ofSize:10.5,weight:.semibold)
                                      : NSFont.monospacedDigitSystemFont(ofSize:11,weight:.semibold)
         func foot(_ key:String,_ value:String,_ x:CGFloat,_ y:CGFloat) {
             text(key,x,y,label,sub)
-            let room:CGFloat = narrow ? 60:54
+            let room:CGFloat = narrow ? 60:45
             let width=(value as NSString).size(withAttributes:[.font:amount]).width
             text(value,x+26,y,width > room ? amount.withSize(amount.pointSize*room/width):amount,ink)
         }
+        drawPager()
+        sf("ellipsis",menuArea.midX-1,menuArea.midY,11.5,sub)
+        if showsAlert { drawAlert(); return }
         if narrow {
             foot("压缩",gb(r.compressed),13,113)
             foot("交换",gb(r.swap),13,130)
@@ -301,15 +380,25 @@ func gb(_ number: Double?) -> String {
                 fill(.init(x:12,y:94,width:26,height:16),ink.withAlphaComponent(0.09),4)
                 text(chip,17,95.5,size,ink)
             }
-            foot("压缩",gb(r.compressed),47,95)
-            foot("交换",gb(r.swap),131,95)
+            foot("压缩",gb(r.compressed),42,95)
+            foot("交换",gb(r.swap),114,95)
         }
-        sf("ellipsis",w-19,h-(narrow ? 24:14),13,sub)
     }
     func update(){
         let r=data.latest
+        optionsButton.setAccessibilityValue("界面风格 · "+skin.title)
+        let hint="左右滑动或点页码翻页，上下滚动换风格。右键或点「…」打开菜单。"
+        if showsAlert {alertButton.setAccessibilityValue(watchText)}
+        if signals {
+            let traffic="下载 "+Traffic.text(r.traffic.down)+"，上传 "+Traffic.text(r.traffic.up)
+            let power="电池 "+r.power.level+"，"+r.power.label+" "+Energy.text(r.power.watts)+"，"+(r.power.estimate ?? r.power.state)
+            cpuButton.setAccessibilityValue(traffic)
+            memoryButton.setAccessibilityValue(power)
+            setAccessibilityValue(traffic+"，"+power+"，"+watchText)
+            toolTip=traffic+"\n"+power+"\n"+watchText+"。点对应区域查看详情。\n"+hint
+        } else {
         let usage=percentValue(r.memFraction)+"%（"+gb(r.used)+" / "+String(Int(Metrics.total.rounded()))+" GB）"
-        cpuButton.setAccessibilityValue(percentValue(r.cpu)+"%，热状态"+r.heatText)
+        cpuButton.setAccessibilityValue(percentValue(r.cpu)+"%，"+r.thermalDetail)
         memoryButton.setAccessibilityValue(usage+"，压力"+r.pressure.text)
         var peakHint=""
         if skin == .peak {
@@ -317,10 +406,16 @@ func gb(_ number: Double?) -> String {
             let m=minutePeak(data.history,cpu:false).map {percentValue($0)+"%"} ?? "—"
             peakHint="\n最近 60 秒峰值，CPU "+c+"，内存 "+m
         }
-        setAccessibilityValue("CPU "+percentValue(r.cpu)+"%，内存 "+usage+"，内存压力"+r.pressure.text+"，已压缩 "+gb(r.compressed)+"，交换 "+gb(r.swap)+"，热状态"+r.heatText+peakHint)
-        optionsButton.setAccessibilityValue("界面风格 · "+skin.title)
-        toolTip="Mac · "+Metrics.chip+"   内存 "+usage+"\n单击 CPU 或内存看占用前 15 项，双击 CPU 打开活动监视器。\n在卡片上滚动切换风格，点「…」选择。当前为"+skin.title+"。"+peakHint
-        needsDisplay=true
+        setAccessibilityValue("CPU "+percentValue(r.cpu)+"%，内存 "+usage+"，内存压力"+r.pressure.text+"，已压缩 "+gb(r.compressed)+"，交换 "+gb(r.swap)+"，"+r.thermalDetail+peakHint)
+        toolTip="Mac · "+Metrics.chip+"   内存 "+usage+"\n"+r.thermalDetail+"\n单击 CPU 或内存看占用前 15 项，双击 CPU 打开活动监视器。\n"+hint+peakHint
+        }
+        let footer=(signals ? "2":"1")+(showsAlert ? watchText:gb(r.compressed)+"|"+gb(r.swap))
+        if lastFooter != footer {
+            needsDisplay=true
+            lastFooter=footer
+        } else {
+            setNeedsDisplay(NSRect(x:0,y:0,width:bounds.width,height:bottomLine))
+        }
     }
     func snapshot(_ url:URL) throws {
         let size=bounds.size

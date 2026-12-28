@@ -1,5 +1,12 @@
 import AppKit
 
+extension TemperatureBand {
+    // The blade's CPU label is printed on yellow in both appearances.
+    private static let onDark = [0x74f1a3,0xffe169,0xffa561,0xff808c].map { NSColor(rgb:$0) }
+    private static let onLight = [0x006b39,0x806000,0xaa4000,0xb51330].map { NSColor(rgb:$0) }
+    func ink(dark: Bool) -> NSColor { (dark ? Self.onDark : Self.onLight)[rawValue] }
+}
+
 enum CardSkin:Int, CaseIterable {
     // Never reuse a saved ID after retiring a design.
     case classic = 0, sunset = 1, dials = 2, terminal = 3, paper = 4
@@ -47,7 +54,14 @@ enum CardSkin:Int, CaseIterable {
             cpu=NSColor(rgb:c); memory=NSColor(rgb:d)
         }
     }
+    private static let colors=Dictionary(uniqueKeysWithValues:allCases.map {
+        ($0, ($0.makePalette(dark:false), $0.makePalette(dark:true)))
+    })
     func palette(dark:Bool)->Palette {
+        guard let pair=Self.colors[self] else {return makePalette(dark:dark)}
+        return dark ? pair.1 : pair.0
+    }
+    private func makePalette(dark:Bool)->Palette {
         switch self {
         case .classic: return dark ? .init(0x202932,0x161724,0x54e3ba,0xb1a5ff) : .init(0xf8fbfe,0xf3f5fc,0x00775d,0x5242bf)
         case .sunset: return dark ? .init(0x452441,0x242447,0xffbd91,0xfab4da) : .init(0xffecdc,0xf0e7ff,0xa93c16,0x98356a)
@@ -98,7 +112,30 @@ extension Card {
     func value(_ cpu:Bool)->Double? {cpu ? data.latest.cpu:data.latest.memFraction}
     func label(_ cpu:Bool)->String {cpu ? "CPU":"内存"}
     func health(_ cpu:Bool)->String {
-        cpu ? "热状态"+data.latest.heatText : "压力"+data.latest.pressure.text
+        cpu ? data.latest.heatLabel : "压力"+data.latest.pressure.text
+    }
+    // Anchor the two runs together so every skin keeps its original alignment.
+    func drawHealth(_ cpu:Bool, _ x:CGFloat, _ y:CGFloat, _ font:NSFont, _ status:NSColor,
+                    right:Bool=false, center:Bool=false) {
+        let r=data.latest
+        guard cpu,let t=r.temperature else {
+            let label=health(cpu)
+            let half=center ? (label as NSString).size(withAttributes:[.font:font]).width/2:0
+            text(label,x-half,y,font,status,right:right)
+            return
+        }
+        let digits=t.averageText
+        let units=(digits as NSString).size(withAttributes:[.font:font])
+        let state=(" "+r.heatText as NSString).size(withAttributes:[.font:font]).width
+        let blade=skin == .blade
+        let gap:CGFloat=blade ? 2:0
+        let width=units.width+gap+state
+        let start=x-(right ? width : (center ? width/2 : 0))
+        if blade {
+            fill(.init(x:start-2,y:y-0.5,width:units.width+4,height:units.height+1),NSColor(rgb:0x181b20),3)
+        }
+        text(digits,start,y,font,t.averageBand.ink(dark:dark || blade))
+        text(" "+r.heatText,start+units.width+gap,y,font,status)
     }
     func statusColor(_ cpu:Bool,normal:NSColor)->NSColor {
         if cpu {return data.latest.heat == .nominal ? normal:thermalColor}
@@ -139,7 +176,7 @@ extension Card {
         NSGraphicsContext.saveGraphicsState()
         edge.addClip()
         NSGradient(starting:colors.top,ending:colors.bottom)?.draw(in:bounds,angle:30)
-        switch skin {
+        if signals {drawSignals()} else { switch skin {
         case .sunset: sunset()
         case .dials: dials()
         case .terminal: terminal()
@@ -150,7 +187,7 @@ extension Card {
         case .turbine: turbine()
         case .peak: peak()
         case .classic: break
-        }
+        }}
         NSGraphicsContext.restoreGraphicsState()
         stroke(edge,ink.withAlphaComponent(dark ? 0.17:0.14))
     }
@@ -160,7 +197,7 @@ extension Card {
     }
 
     // The distant ridges and sun sit behind the plots and never encode data.
-    private func sunset() {
+    func sunsetSky() {
         let w=bounds.width
         let horizon=bottomLine
         let center=NSPoint(x:w*(narrow ? 0.84:0.50),y:horizon-(narrow ? 6:11))
@@ -193,6 +230,9 @@ extension Card {
         ridge([-21,-15,-13,-7,-11,-4,-9,-12,-9,-14,-18,-13,-17],paint(0xf3c5cd,0x964f76))
         ridge([-11,-9,-12,-10,-6,-4,-2,-6,-3,-7,-10,-6,-15],paint(0xe5c1de,0x573562))
         ridge([-8,-4,-3,-6,-2,0,-1,0,-2,-5,-5,-10,-8],paint(0xe9dcf3,0x2c254b))
+    }
+    private func sunset() {
+        sunsetSky()
         for (i,box) in pairRects().enumerated() {
             let cpu=i==0, x=box.minX, y=box.minY
             let color=cpu ? palette.cpu:palette.memory
@@ -201,7 +241,7 @@ extension Card {
             let font=NSFont.systemFont(ofSize:10,weight:.semibold)
             let width=(state as NSString).size(withAttributes:[.font:font]).width+10
             fill(.init(x:box.maxX-width,y:y-0.5,width:width,height:15),ink.withAlphaComponent(0.09),7.5)
-            text(state,box.maxX-5,y+0.5,font,statusColor(cpu,normal:ink.withAlphaComponent(0.88)),right:true)
+            drawHealth(cpu,box.maxX-5,y+0.5,font,statusColor(cpu,normal:ink.withAlphaComponent(0.88)),right:true)
             let size:CGFloat=narrow ? 23:30
             let fontBase=NSFont.systemFont(ofSize:size,weight:.bold)
             let round=NSFont(descriptor:fontBase.fontDescriptor.withDesign(.rounded) ?? fontBase.fontDescriptor,size:size) ?? fontBase
@@ -246,11 +286,12 @@ extension Card {
             let chart:NSRect
             if narrow {
                 text(label(cpu),54,center.y-16,.systemFont(ofSize:10.5,weight:.bold),color)
-                text(health(cpu),127,center.y-15,.systemFont(ofSize:9,weight:.medium),state,right:true)
+                let size: CGFloat = cpu && health(cpu).count > 7 ? 8.5:9
+                drawHealth(cpu,127,center.y-15,.systemFont(ofSize:size,weight:.medium),state,right:true)
                 chart = .init(x:55,y:center.y+1,width:70,height:12)
             } else {
                 fit(label(cpu),.init(x:center.x-25,y:22,width:50,height:14),.systemFont(ofSize:11,weight:.bold),color,center:true)
-                fit(health(cpu),.init(x:center.x-40,y:70,width:80,height:13),.systemFont(ofSize:10,weight:.medium),state,center:true)
+                drawHealth(cpu,center.x,70,.systemFont(ofSize:10,weight:.medium),state,center:true)
                 chart = .init(x:center.x-17,y:61,width:34,height:6)
             }
             if cpu {graph(chart,color:color,grid:false,dot:false)}
@@ -259,7 +300,7 @@ extension Card {
         fill(.init(x:12,y:bottomLine,width:bounds.width-24,height:0.65),rule)
     }
 
-    private func terminal() {
+    func terminalGrid() {
         let faint=palette.cpu.withAlphaComponent(dark ? 0.04:0.055)
         for x in stride(from:6.0,to:bounds.width,by:8) {
             fill(.init(x:x,y:0,width:0.5,height:bottomLine),faint)
@@ -267,23 +308,26 @@ extension Card {
         for y in stride(from:6.0,to:bottomLine,by:8) {
             fill(.init(x:0,y:y,width:bounds.width,height:0.5),faint)
         }
+    }
+    private func terminal() {
+        terminalGrid()
         for (i,box) in pairRects().enumerated() {
             let cpu=i==0, color=cpu ? palette.cpu:palette.memory
             let x=box.minX, y=box.minY
             fill(.init(x:x,y:y+4,width:6,height:6),color,0.8)
             text(label(cpu),x+10,y,.monospacedSystemFont(ofSize:11,weight:.bold),ink)
-            text(health(cpu),box.maxX,y+0.5,.systemFont(ofSize:10,weight:.medium),statusColor(cpu,normal:ink.withAlphaComponent(0.8)),right:true)
+            drawHealth(cpu,box.maxX,y+0.5,.systemFont(ofSize:10,weight:.medium),statusColor(cpu,normal:ink.withAlphaComponent(0.8)),right:true)
             let size:CGFloat=narrow ? 21:27
             fit(percentage(cpu),.init(x:x-1,y:y+14,width:narrow ? 54:94,height:narrow ? 27:34),
                 .monospacedSystemFont(ofSize:size,weight:.bold),color)
             let rect=narrow ? NSRect(x:x+59,y:y+19,width:53,height:18)
                             : NSRect(x:x,y:y+48,width:box.width,height:19)
-            let span=data.history.suffix(2).map(\.date)
-            let slow=span.count==2 && span[1].timeIntervalSince(span[0])>4
+            let history=data.history
+            let slow=cpu && history.count>=2 && history[history.count-1].date.timeIntervalSince(history[history.count-2].date)>4
             let cols=narrow ? 11:(cpu && slow ? 12:20), rows=5
             let dx=(rect.width+1)/CGFloat(cols), dy=(rect.height+1)/CGFloat(rows)
             // Each CPU column is the peak in one time bucket of the last minute.
-            var levels=[Double](repeating:0,count:cols)
+            var levels=[Double](repeating:0,count:cpu ? cols:0)
             if cpu,let now=data.history.last?.date {
                 for sample in data.history {
                     guard let v=sample.cpu else {continue}
@@ -292,14 +336,18 @@ extension Card {
                     levels[index]=max(levels[index],v)
                 }
             }
+            let filled=NSBezierPath(), empty=NSBezierPath()
+            let memoryCols=(value(false) ?? 0)*Double(cols)
             for col in 0..<cols {
-                let fraction=cpu ? levels[col]:(value(false) ?? 0)*Double(cols)-Double(col)
+                let fraction=cpu ? levels[col]:memoryCols-Double(col)
                 let count=Int(ceil(min(1,max(0,fraction))*Double(rows)))
                 for row in 0..<rows {
                     let pixel=NSRect(x:rect.minX+CGFloat(col)*dx,y:rect.maxY-CGFloat(row+1)*dy+1,width:dx-1,height:dy-1)
-                    fill(pixel,row<count ? color:color.withAlphaComponent(0.13),0.4)
+                    (row<count ? filled:empty).appendRoundedRect(pixel,xRadius:0.4,yRadius:0.4)
                 }
             }
+            color.setFill(); filled.fill()
+            color.withAlphaComponent(0.13).setFill(); empty.fill()
         }
         if !narrow {fill(.init(x:122,y:11,width:0.8,height:68),rule)}
         fill(.init(x:12,y:bottomLine,width:bounds.width-24,height:0.8),palette.cpu.withAlphaComponent(0.26))
@@ -316,10 +364,10 @@ extension Card {
             let status=statusColor(cpu,normal:color.withAlphaComponent(0.76))
             if narrow {
                 text(label(cpu),12,y-20,labelFont,color)
-                text(health(cpu),w-12,y-20,.systemFont(ofSize:10.5,weight:.medium),status,right:true)
+                drawHealth(cpu,w-12,y-20,.systemFont(ofSize:10.5,weight:.medium),status,right:true)
             } else {
                 text(label(cpu),14,y-8,labelFont,color)
-                text(health(cpu),w-12,y-7,.systemFont(ofSize:10.5,weight:.medium),status,right:true)
+                drawHealth(cpu,w-12,y-7,.systemFont(ofSize:10.5,weight:.medium),status,right:true)
             }
             let size:CGFloat=narrow ? 25:27
             let numeric=NSFont(name:"Georgia",size:size) ?? NSFont.systemFont(ofSize:size,weight:.medium)

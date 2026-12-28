@@ -53,7 +53,11 @@ struct ProcessMemory: Identifiable, Sendable {
             result.append(Self(id:id,uid:owner?.1,name:name.isEmpty ? "进程 \(pid)" : name,
                                executable:path,bytes:ok ? usage.ri_phys_footprint : nil,sample:stamp))
         }
-        if cpu { SystemCPU.supplement(&result) }
+        if cpu {
+            SystemCPU.supplement(&result)
+            // CPU ranks are sorted by CPU deltas later; a memory sort here is wasted.
+            return result
+        }
         return result.sorted {
             if ($0.bytes == nil) != ($1.bytes == nil) {return $0.bytes != nil}
             if $0.bytes != $1.bytes {return ($0.bytes ?? 0)>($1.bytes ?? 0)}

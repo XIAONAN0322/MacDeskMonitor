@@ -29,7 +29,7 @@ extension Card {
                 slash(9+CGFloat(i)*4,yTop+1,2.5,11,4,led.withAlphaComponent(i==0 ? 0.5:1))
             }
             text(label(cpu),23,yTop-1,.systemFont(ofSize:12,weight:.black),ink)
-            text(health(cpu),narrow ? 125:10,narrow ? yTop:y+2,.systemFont(ofSize:10,weight:.semibold),
+            drawHealth(cpu,narrow ? 125:10,narrow ? yTop:y+2,.systemFont(ofSize:10,weight:.semibold),
                  statusColor(cpu,normal:ink.withAlphaComponent(0.87)),right:narrow)
             let rect=narrow ? NSRect(x:10,y:y-2,width:55,height:8)
                             : NSRect(x:69,y:y-13,width:92,height:11)
@@ -61,13 +61,14 @@ extension Card {
 extension Card {
     private func badge(_ cpu:Bool, in box:NSRect, color:NSColor, small:Bool=false) {
         text(label(cpu),box.minX,box.minY,.systemFont(ofSize:small ? 10.5:11.5,weight:.bold),color)
-        text(health(cpu),box.maxX,box.minY+1,.systemFont(ofSize:small ? 9.5:10,weight:.medium),
+        let statusSize: CGFloat = small ? (cpu && health(cpu).count > 7 ? 9:9.5):10
+        drawHealth(cpu,box.maxX,box.minY+1,.systemFont(ofSize:statusSize,weight:.medium),
              statusColor(cpu,normal:ink.withAlphaComponent(0.84)),right:true)
     }
 
     // A single diagonal cut separates the yellow and graphite readouts.
     // Keep numbers and plots entirely within their original hit targets.
-    func blade() {
+    func bladeBackground() {
         let onYellow=NSColor(rgb:0x121417)
         let yellow=paint(0xffc200,0xffd41e)
         let plate=NSBezierPath()
@@ -86,6 +87,11 @@ extension Card {
                 stroke(p,onYellow,width)
             }
         }
+    }
+    func blade() {
+        bladeBackground()
+        let onYellow=NSColor(rgb:0x121417)
+        let yellow=paint(0xffc200,0xffd41e)
         for cpu in [true,false] {
             let x:CGFloat=narrow ? 11:(cpu ? 12:137)
             let y:CGFloat=narrow ? (cpu ? 8:60):9
@@ -97,7 +103,7 @@ extension Card {
             fit(label(cpu),chip,.systemFont(ofSize:10.5,weight:.black),cpu ? yellow:palette.top,center:true)
             let warning=cpu && data.latest.heat != .nominal
             let status=warning ? NSColor(rgb:0x851600):statusColor(cpu,normal:face.withAlphaComponent(0.88))
-            text(health(cpu),x+w,y,.systemFont(ofSize:10.5,weight:.semibold),status,right:true)
+            drawHealth(cpu,x+w,y,.systemFont(ofSize:cpu && !narrow ? 9.5:10.5,weight:.semibold),status,right:true)
             let size:CGFloat=narrow ? 25:36
             let typeface=NSFont(name:"AvenirNext-HeavyItalic",size:size) ?? .systemFont(ofSize:size,weight:.black)
             fit(percentage(cpu),.init(x:x-1,y:y+(narrow ? 13:12),width:narrow ? 60:w-2,height:narrow ? 30:43),typeface,face)
@@ -120,7 +126,7 @@ extension Card {
         footerRule()
     }
 
-    private func analog(_ center:NSPoint, radius:CGFloat, cpu:Bool) {
+    func analog(_ center:NSPoint, radius:CGFloat, cpu:Bool, signal:Double?=nil) {
         let tint=cpu ? palette.cpu:palette.memory
         let red=paint(0xb82318,0xff674a)
         let start:CGFloat=212, span:CGFloat=116
@@ -147,12 +153,12 @@ extension Card {
             stroke(tick,k*5>=n*4 ? red:ink.withAlphaComponent(major ? 0.90:0.58),major ? 1.15:0.65)
         }
         let origin=NSPoint(x:center.x,y:center.y-radius*0.36)
-        if !narrow {
+        if !narrow && !signals {
             let small=NSFont.monospacedDigitSystemFont(ofSize:8,weight:.semibold)
             text("0",center.x-radius*0.84,origin.y-4,small,sub)
             text("100",center.x+radius*0.85,origin.y-4,small,sub,right:true)
         }
-        if let val=value(cpu) {
+        if let val=signals ? signal:value(cpu) {
             let tip=at(CGFloat(val),radius+(narrow ? 0.8:1.5))
             let a=atan2(tip.y-origin.y,tip.x-origin.x)
             let wx=sin(a)*1.65,wy = -cos(a)*1.65
@@ -206,7 +212,7 @@ func minutePeak(_ history:[Reading],cpu:Bool)->Double? {
 
 extension Card {
     // Curved vanes encode load clockwise from twelve o'clock, not fan speed.
-    private func rotor(_ center:NSPoint,_ radius:CGFloat,_ fraction:Double?,_ tint:NSColor) {
+    func rotor(_ center:NSPoint,_ radius:CGFloat,_ fraction:Double?,_ tint:NSColor) {
         let base=paint(0xc9d3df,0x060b11)
         let metal=paint(0x596e82,0x91a3b6)
         func circle(_ ratio:CGFloat)->NSBezierPath {
@@ -279,7 +285,7 @@ extension Card {
 
     // The colored length is current usage. The thin marker and label are the
     // largest sample in the visible minute, on exactly the same 0–100 scale.
-    private func peakStrip(_ rect:NSRect,now:Double?,high:Double?,cpu:Bool) {
+    func peakStrip(_ rect:NSRect,now:Double?,high:Double?,cpu:Bool) {
         let count=narrow ? 16:28
         let gap:CGFloat=1.5
         let step=(rect.width+gap)/CGFloat(count)
@@ -323,7 +329,7 @@ extension Card {
             let y=row.midY
             let top=y-(narrow ? 21:18)
             text(label(cpu),11,top,.systemFont(ofSize:11.5,weight:.bold),tint)
-            text(health(cpu),narrow ? 125:93,top+1,.systemFont(ofSize:10,weight:.medium),
+            drawHealth(cpu,narrow ? 125:93,top+1,.systemFont(ofSize:10,weight:.medium),
                  statusColor(cpu,normal:ink.withAlphaComponent(0.85)),right:true)
             let amount=NSRect(x:10,y:y+(narrow ? -6:-7),width:narrow ? 53:74,height:26)
             fit(percentage(cpu),amount,.monospacedDigitSystemFont(ofSize:narrow ? 21:24,weight:.bold),ink)

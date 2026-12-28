@@ -7,6 +7,10 @@ import AppKit
         super.init()
     }
     let metrics=Metrics()
+    private let sampler=MonitorSampler()
+    private var alertsEnabled=true
+    private var pendingSample: Task<Void,Never>?
+    private var reconnectSensor=false
     lazy var card=Card(metrics)
     var panel:NSPanel!
     var bar:NSStatusItem!
@@ -32,6 +36,10 @@ import AppKit
         if [1,2,5].contains(saved) {interval=saved}
         style=prefs.integer(forKey:"style")
         restoreSkin()
+        alertsEnabled = !prefs.bool(forKey:"disableCPUWatch")
+        card.signals=prefs.bool(forKey:"signalPage")
+        card.onFlip={ [weak self] in self?.flipPage() }
+        card.onSignal={ [weak self] mode in self?.showSignal(mode) }
         pinned=prefs.bool(forKey:"pinned")
         card.layout=Card.Layout(rawValue:prefs.integer(forKey:"layout")) ?? .narrow
         panel=NSPanel(contentRect:card.bounds,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
@@ -68,7 +76,7 @@ import AppKit
         }
         card.openRanking={ [weak self] mode in
             guard let self else {return}
-            if self.listPanel.visible && self.listPanel.model.mode==mode {
+            if self.listPanel.visible && self.listPanel.signal==nil && self.listPanel.model.mode==mode {
                 self.listPanel.dismiss()
             } else {
                 self.listPanel.present(beside:self.panel,dark:self.card.dark,mode:mode)
@@ -105,7 +113,6 @@ import AppKit
         tick()
         setTimer()
         if testing != nil {
-            verify("initial")
             for delay in [7,18,64] {
                 DispatchQueue.main.asyncAfter(deadline:.now()+Double(delay)) { [weak self] in
                     self?.verify("after-"+String(delay))
@@ -117,7 +124,7 @@ import AppKit
     func verify(_ name:String) {
         guard let testing else {return}
         let r=metrics.latest
-        let info="ticks=\(frames) at=\(r.date) layout=\(card.layout) skin=\(card.skin) cpu=\(percentValue(r.cpu))% memory=\(percentValue(r.memFraction))% used=\(gb(r.used)) pressure=\(r.pressure.text) compressed=\(gb(r.compressed)) swap=\(gb(r.swap)) heat=\(r.heatText) interval=\(interval) history=\(metrics.history.count) frame=\(panel.frame) level=\(panel.level.rawValue) visible=\(panel.isVisible) login=\(Login.enabled) app=\(Bundle.main.bundlePath)"
+        let info="signals=\(card.signals) link=\(r.traffic.link) rx=\(Traffic.text(r.traffic.down)) tx=\(Traffic.text(r.traffic.up)) power=\(Energy.text(r.power.watts)) battery=\(r.power.level) watch=\(card.watch.readable) ticks=\(frames) at=\(r.date) layout=\(card.layout) skin=\(card.skin) cpu=\(percentValue(r.cpu))% memory=\(percentValue(r.memFraction))% used=\(gb(r.used)) pressure=\(r.pressure.text) compressed=\(gb(r.compressed)) swap=\(gb(r.swap)) heat=\(r.heatText) average=\(r.temperature?.averageText ?? "—") hottest=\(r.temperature?.hottestText ?? "—") sensors=\(r.temperature?.count ?? 0) interval=\(interval) history=\(metrics.history.count) frame=\(panel.frame) level=\(panel.level.rawValue) visible=\(panel.isVisible) login=\(Login.enabled) app=\(Bundle.main.bundlePath)"
         try? info.write(to:testing.appendingPathComponent(name+".txt"),atomically:true,encoding:.utf8)
         guard name != "initial" else {return}
         card.displayIfNeeded()
@@ -128,8 +135,23 @@ import AppKit
             try? card.snapshot(testing.appendingPathComponent(name+".png"))
         }
     }
-    @objc func sleeping(){listPanel.dismiss();timer?.invalidate();timer=nil}
-    @objc func waking(){metrics.reset();tick();setTimer();checkPosition()}
+    @objc func sleeping(){
+        listPanel.dismiss()
+        timer?.invalidate()
+        timer=nil
+        pendingSample?.cancel()
+        pendingSample=nil
+    }
+    @objc func waking(){
+        pendingSample?.cancel()
+        pendingSample=nil
+        reconnectSensor=true
+        metrics.reset()
+        card.apply(WatchResult(monitoring:alertsEnabled))
+        tick()
+        setTimer()
+        checkPosition()
+    }
     func setTimer(){
         timer?.invalidate()
         let t=Timer(timeInterval:Double(interval),target:self,selector:#selector(tick),userInfo:nil,repeats:true)
@@ -138,12 +160,34 @@ import AppKit
         timer=t
     }
     @objc func tick(){
+        // Never queue a second sensor pass behind a delayed one.
+        guard pendingSample == nil else { refresh(nil); return }
+        let wake=reconnectSensor
+        reconnectSensor=false
+        let start=ProcessInfo.processInfo.systemUptime
+        let active=card.signals || listPanel.signal?.mode == .power
+        let enabled=alertsEnabled
+        pendingSample=Task { [weak self,sampler] in
+            let result=await sampler.sample(afterWake:wake,active:active,enabled:enabled)
+            guard let self, !Task.isCancelled else {return}
+            self.pendingSample=nil
+            if ProcessInfo.processInfo.systemUptime-start < Double(self.interval) {
+                self.refresh(result)
+            } else if self.metrics.history.isEmpty {self.refresh(nil)}
+        }
+    }
+    private func refresh(_ result: SignalSample?){
+        let temperature=result?.temperature
         frames+=1
-        let r=metrics.sample()
-        updateStyle()
+        let r=metrics.sample(temperature:temperature,traffic:result?.traffic ?? Traffic(),power:result?.power ?? Energy())
+        if let result {card.apply(alertsEnabled ? result.watch:WatchResult())}
+        listPanel.temperature=temperature
+        if style==2 { updateStyle() }
         card.update()
+        listPanel.signal?.refresh()
         let load=r.load.map{String(format:"%.2f",$0)} ?? "—"
-        bar.button?.toolTip="Mac · "+Metrics.chip+"\nCPU "+percentValue(r.cpu)+"% · 1 分钟负载 "+load+"\n内存 "+gb(r.used)+" · 压力"+r.pressure.text
+        bar.button?.toolTip="Mac · "+Metrics.chip+"\nCPU "+percentValue(r.cpu)+"% · 1 分钟负载 "+load+"\n"+r.thermalDetail+"\n内存 "+gb(r.used)+" · 压力"+r.pressure.text
+        if frames==1 {verify("initial")}
     }
     func restoreSkin(){
         if let id=prefs.object(forKey:"cardSkin") as? Int, [5,6,7,9,10,11].contains(id) {
@@ -175,7 +219,6 @@ import AppKit
         let previous=card.dark
         card.dark=style==0 || (style==2 && NSApp.effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua)
         if previous != card.dark {listPanel.setAppearance(dark:card.dark)}
-        card.needsDisplay=true
     }
     func setLevel(){
         panel.level=pinned ? .floating:NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopIconWindow))+1)
@@ -243,6 +286,31 @@ import AppKit
         temporary()
         return true
     }
+    @objc func flipPage() {
+        listPanel.dismiss()
+        card.signals.toggle()
+        prefs.set(card.signals,forKey:"signalPage")
+    }
+    private func showSignal(_ mode:SignalMode) {
+        if listPanel.signal?.mode==mode {listPanel.dismiss();return}
+        let detail=SignalDetail(card:card,mode:mode,showCPU:{ [weak self] in
+            if self?.card.signals==true {self?.flipPage()}
+            self?.showCPU()
+        },ignore:{ [weak self] key in
+            self?.card.ignore(key)
+            self?.listPanel.dismiss()
+        })
+        listPanel.present(beside:panel,dark:card.dark,signal:detail)
+    }
+    @objc func toggleWatch() {
+        alertsEnabled.toggle()
+        prefs.set(!alertsEnabled,forKey:"disableCPUWatch")
+        card.apply(WatchResult(monitoring:alertsEnabled))
+        card.update()
+        listPanel.signal?.refresh()
+        Task { [sampler] in await sampler.clearWatch() }
+    }
+    @objc func showWatch(){showSignal(.watch)}
     @objc func showCPU() {
         listPanel.present(beside:panel,dark:card.dark,mode:.cpu)
     }
@@ -282,15 +350,39 @@ import AppKit
         (parent ?? options).addItem(obj)
         return obj
     }
+    // Both menu surfaces share these links. Nothing polls GitHub in the background.
+    enum ReleasePage:Int, CaseIterable {
+        case latest, history
+        var title:String {self == .latest ? "获取最新版本":"查看更新日志"}
+        var url:URL {
+            let repo="https://github.com/XIAONAN0322/MacDeskMonitor"
+            return URL(string:repo+(self == .latest ? "/releases/latest":"/blob/main/CHANGELOG.md"))!
+        }
+    }
+    var openPage:(URL)->Bool={ NSWorkspace.shared.open($0) }
+    @objc func openReleasePage(_ sender:NSMenuItem) {
+        guard let page=ReleasePage(rawValue:sender.tag) else {return}
+        if !openPage(page.url) {
+            let alert=NSAlert()
+            alert.messageText="无法打开默认浏览器"
+            alert.informativeText="请在浏览器中访问 "+page.url.absoluteString
+            alert.runModal()
+        }
+    }
     func menuNeedsUpdate(_ menu:NSMenu){
         guard menu === options else {return}
         menu.removeAllItems()
         let v=metrics.latest
         let load=v.load.map{String(format:"%.2f",$0)} ?? "—"
-        item("Mac · "+Metrics.chip+" · "+String(Metrics.cores)+" 核",nil)
+        let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String
+        item("Mac · "+Metrics.chip+" · "+String(Metrics.cores)+" 核"+(version.map{"    v"+$0} ?? ""),nil)
         item("CPU "+percentValue(v.cpu)+"%    1 分钟平均负载 "+load,nil)
+        item(v.thermalDetail,nil).toolTip=v.temperature?.hint
         item("内存 "+gb(v.used)+" / "+String(Int(Metrics.total.rounded()))+" GB    压力"+v.pressure.text,nil)
         menu.addItem(.separator())
+        item(card.signals ? "翻到 CPU 与内存":"翻到网速与电池",#selector(flipPage))
+        item("持续高占用提醒",#selector(toggleWatch),alertsEnabled)
+        item("查看进程提醒…",#selector(showWatch))
         item("查看 CPU 占用…",#selector(showCPU))
         item("查看内存占用…",#selector(showMemory))
         item("打开活动监视器",#selector(activity))
@@ -326,6 +418,12 @@ import AppKit
         theme.submenu=themes;theme.isEnabled=true
         item("登录时启动",#selector(changeLogin),Login.enabled)
         menu.addItem(.separator())
+        for page in ReleasePage.allCases {
+            let link=item(page.title,#selector(openReleasePage(_:)),false,page.rawValue)
+            link.image=NSImage(systemSymbolName:page == .latest ? "arrow.down.circle":"doc.text",accessibilityDescription:nil)
+            link.toolTip="在浏览器打开 "+page.url.absoluteString
+        }
+        menu.addItem(.separator())
         item("退出本机监控",#selector(quit))
     }
     @objc func quit(){ NSApp.terminate(nil) }
@@ -339,10 +437,16 @@ import AppKit
             catch { print(error.localizedDescription); exit(1) }
         }
         if CommandLine.arguments.contains("--sample") {
-            let m=Metrics()
+            let m=Metrics(), thermometer=CPUThermometer()
+            var network=NetworkMeter(), watch=CPUWatch()
+            let power=PowerMeter()
             for i in 0...4 {
-                let s=m.sample()
-                print(i, "CPU",percentValue(s.cpu),"memory",gb(s.used),"pressure",s.pressure.text,"compressed",gb(s.compressed),"swap",gb(s.swap),"load",s.load ?? -1)
+                let time=ProcessInfo.processInfo.systemUptime
+                let n=network.read(at:time), p=power.read(at:time,active:true)
+                let status=watch.read(at:time,enabled:true)
+                print(n.link,"rx",Traffic.text(n.down),"tx",Traffic.text(n.up),p.label,Energy.text(p.watts),p.level,p.state,"battery",p.batteryW ?? Double.nan,"watch",status.readable)
+                let s=m.sample(temperature:thermometer.read())
+                print(i, "CPU",percentValue(s.cpu),s.thermalDetail,"sensors",s.temperature?.count ?? 0,"memory",gb(s.used),"pressure",s.pressure.text,"compressed",gb(s.compressed),"swap",gb(s.swap),"load",s.load ?? -1)
                 if i<4 {Thread.sleep(forTimeInterval:1)}
             }
             return

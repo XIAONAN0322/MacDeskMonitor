@@ -25,7 +25,18 @@ private final class DetailPanel:NSPanel {
 
 @MainActor final class MemoryPanel:NSObject {
     private(set) var model=MemoryModel()
+    // Use the same temperature as the card, even between process refreshes.
+    var temperature: CPUTemperature? {
+        didSet {
+            guard visible && signal==nil && model.isCPU else {return}
+            if temperature?.mean.rounded() != oldValue?.mean.rounded()
+                || temperature?.hottest.rounded() != oldValue?.hottest.rounded() {
+                model.temperature=temperature
+            }
+        }
+    }
     private var detail:DetailPanel?
+    private(set) var signal:SignalDetail?
     var skin:CardSkin = .classic {
         didSet {
             if skin != oldValue, let view=detail?.contentView as? NSHostingView<MemoryView> {
@@ -41,16 +52,19 @@ private final class DetailPanel:NSPanel {
     private var activation: NSObjectProtocol?
     var visible:Bool {detail?.isVisible==true}
 
-    func present(beside anchor:NSPanel,dark:Bool,mode:Ranking = .memory) {
+    func present(beside anchor:NSPanel,dark:Bool,mode:Ranking = .memory, signal next:SignalDetail?=nil) {
         guard let screen=anchor.screen ?? NSScreen.main else {return}
-        if let detail,detail.isVisible,model.mode==mode {
+        if next==nil, signal==nil,let detail,detail.isVisible,model.mode==mode {
             detail.makeKeyAndOrderFront(nil)
             return
         }
         dismiss()
+        signal=next
         model=MemoryModel(mode:mode)
+        if mode == .cpu { model.temperature=temperature }
         let area=screen.visibleFrame.insetBy(dx:10,dy:10)
-        let size=NSSize(width:min(398,area.width),height:min(564,area.height))
+        let h:CGFloat=next?.mode == .power ? 266:244
+        let size=NSSize(width:min(next==nil ? 398:350,area.width),height:min(next==nil ? 564:h,area.height))
         let source=anchor.frame
         let right=source.maxX+10
         let left=source.minX-size.width-10
@@ -63,7 +77,7 @@ private final class DetailPanel:NSPanel {
         let point=NSPoint(x:min(area.maxX-size.width,max(area.minX,x)),y:min(area.maxY-size.height,max(area.minY,y)))
         let win=DetailPanel(contentRect:NSRect(origin:point,size:size),styleMask:[.borderless,.nonactivatingPanel],
                             backing:.buffered,defer:false)
-        win.title=mode == .cpu ? "CPU 占用":"内存占用"
+        win.title=next?.mode.rawValue ?? (mode == .cpu ? "CPU 占用":"内存占用")
         win.isReleasedWhenClosed=false
         win.isOpaque=false
         win.backgroundColor = .clear
@@ -78,11 +92,14 @@ private final class DetailPanel:NSPanel {
             guard let self else {return}
             if self.model.confirmation.isEmpty {self.dismiss()} else {self.model.cancelQuit()}
         }
-        let content=MemoryView(model:model,skin:skin,close:{ [weak self] in self?.dismiss() })
-        let hosted=NSHostingView(rootView:content)
-        hosted.sizingOptions=[]
-        hosted.frame=NSRect(origin:.zero,size:size)
-        win.contentView=hosted
+        func host<Content:View>(_ content:Content) {
+            let hosted=NSHostingView(rootView:content)
+            hosted.sizingOptions=[]
+            hosted.frame=NSRect(origin:.zero,size:size)
+            win.contentView=hosted
+        }
+        if let next {host(SignalView(detail:next,close:{[weak self] in self?.dismiss()}))}
+        else {host(MemoryView(model:model,skin:skin,close:{[weak self] in self?.dismiss()}))}
         detail=win
         win.makeKeyAndOrderFront(nil)
         win.orderFrontRegardless()
@@ -107,7 +124,7 @@ private final class DetailPanel:NSPanel {
                 self.dismiss()
             }
         }
-        model.start()
+        if next==nil {model.start()}
     }
     // Observe mouse presses only while the list is open. Changes of focus can
     // also happen inside a non-activating panel, without a click outside it.
@@ -117,7 +134,7 @@ private final class DetailPanel:NSPanel {
             guard let self,let win,self.detail === win,event.window !== win else {return event}
             if let anchor,event.window === anchor,event.type == .leftMouseDown,
                !event.modifierFlags.contains(.control),let card=anchor.contentView as? Card,
-               card.ranking(at:card.convert(event.locationInWindow,from:nil)) != nil {
+               card.isDetail(card.convert(event.locationInWindow,from:nil)) {
                 // Each metric toggles on mouse-up. Don't dismiss and immediately reopen.
                 return event
             }
@@ -137,6 +154,7 @@ private final class DetailPanel:NSPanel {
         detail?.orderOut(nil)
         detail?.contentView=nil
         detail=nil
+        signal=nil
         model.stop()
     }
 }

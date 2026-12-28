@@ -1,52 +1,51 @@
+![MacDeskMonitor 本机监控，CPU、内存、网速与功耗双页预览，图中为示例数据](Cover.png)
+
 # 本机监控 · MacDeskMonitor
 
-**1.9 · Apple Silicon · macOS 14 及以上**
+**[下载最新版 MacDeskMonitor.zip ↓](https://github.com/XIAONAN0322/MacDeskMonitor/releases/latest/download/MacDeskMonitor.zip)**　·　[版本与校验值](https://github.com/XIAONAN0322/MacDeskMonitor/releases/latest)　·　[更新日志](CHANGELOG.md)　·　[使用说明](使用说明.md)
 
-在桌面查看 CPU、内存、热状态和内存压力。点击 CPU 或内存即可查看占用最高的 15 项，可按应用汇总，也可勾选应用并确认正常退出。所有读数都在本机采集，离线可用，无需登录或安装 Node.js。
+适用于 **Apple Silicon Mac，macOS 14 及以上**。一张可以拖动的桌面卡片，提供 10 套风格、两种布局和深浅外观。原生 Swift 应用，监控功能离线可用，无需登录或安装 Node.js。
 
-[下载完整项目](https://github.com/XIAONAN0322/MacDeskMonitor/archive/refs/heads/main.zip) · [直接下载 1.9 应用](https://github.com/XIAONAN0322/MacDeskMonitor/raw/refs/heads/main/MacDeskMonitor-1.9-arm64.zip) · [使用说明](使用说明.md)
+## 初次安装和升级
 
-## 交给 Codex 安装
+**新老用户下载同一个包。旧版可以保持运行，无需卸载。**
 
-复制下面这段给 Mac 上的 Codex。
+1. 点上方「下载最新版」，完整解压 `MacDeskMonitor.zip`。请保留文件夹里的配套文件。
+2. 双击 **安装或升级.command**。也可以在解压目录运行 `bash install.sh --update`。
+3. 看到桌面卡片后，右键看顶部版本号。找不到卡片时，点菜单栏的心电图图标，选择「显示在最前 12 秒」。
 
-> 请帮我在这台 Mac 上安装并启动 https://github.com/XIAONAN0322/MacDeskMonitor 。先检查系统兼容性和安装脚本，下载 main 分支的完整项目，解压后在项目根目录运行 `bash install.sh`。完成后核实版本号为 1.9、进程运行且桌面卡片可见。遇到已有版本先停止，不要覆盖，不要修改系统安全设置或启用登录自启。
+| 这台 Mac 上的情况 | 安装器会做什么 |
+| --- | --- |
+| 没装过 | 安装到 `~/Applications/本机监控.app` 并启动，默认不开启登录启动 |
+| 标准位置有旧版 | 先校验新版，再退出并备份旧版，替换后重新启动。保留偏好、位置和登录项 |
+| 已经是同版 | 跳过重复安装，必要时启动卡片 |
+| 版本更高、路径冲突或校验失败 | 停止并提示原因，避免降级或覆盖不明应用 |
 
-## 10 套界面风格
+**以后更新**　右键卡片 →「获取最新版本」→ 在发布页的 Assets 中选择 **MacDeskMonitor.zip**。旧版没有这个菜单时，直接点本页上方的下载链接。菜单只在点击时打开浏览器，不会后台查更新。
 
-把指针放在卡片上，用触控板双指上下滑动或滚动鼠标切换。也可以点「…」→「界面风格」，悬停预览，点选后自动记住。布局、深浅色和风格可以分别设置。
+**撤销升级**　安装后的启动检查失败时，脚本会尝试恢复旧版。想主动回退，请保留升级包，运行其中的「文件/撤销升级.command」并按提示确认。回退会沿用当前偏好。
 
-![横版十套风格，使用相同的示例数据](Styles-Wide.png)
+## 交给 Codex 安装或升级
 
-喜欢紧凑布局可以看[浅色窄版预览](Styles-Compact.png)。横版为 244 × 116 点，窄版为 136 × 154 点。首次安装默认显示窄版「晚霞」。
+将下面整段复制给 Mac 上的 Codex 即可。
 
-- **涡轮**用亮色扇叶表示当前占用比例。
-- **峰值表**用彩色灯条表示当前占用，细线标出最近 60 秒的最高采样值。
+> 请在这台 Mac 上安装或升级本机监控，仓库为 https://github.com/XIAONAN0322/MacDeskMonitor 。先检查 Apple Silicon、macOS 14 或更高版本和现有安装位置。查看该仓库的最新正式 Release，从 https://github.com/XIAONAN0322/MacDeskMonitor/releases/latest/download/MacDeskMonitor.zip 下载统一安装包，核对发布说明里的 SHA-256 与版本，完整解压并检查脚本。在 install.sh 所在目录运行 bash install.sh --update。首次安装不要开启登录自启，旧版不要手动卸载，保留布局、风格、位置、刷新间隔和登录项。同版无需重装，遇到更高版本、非标准路径、重名或校验失败时停止并告诉我原因。不要使用 sudo 或关闭系统安全检查。完成后核对正式版版本、应用签名、单个运行进程及卡片可见性，并报告结果。
 
-## 自己安装
+## 卡片怎么用
 
-1. [下载完整项目 ZIP](https://github.com/XIAONAN0322/MacDeskMonitor/archive/refs/heads/main.zip)，解压后在终端进入含有 `install.sh` 的文件夹。
-2. 执行 `bash install.sh`。有 Apple Swift 命令行工具时自动运行测试并本机编译。没有工具时校验随附的应用包并安装。
-3. 应用放在 `~/Applications/本机监控.app`，启动后查看桌面左上角或菜单栏心电图图标。不会自动开启登录启动。
+- **左右翻页**　双指左右滑动，或点「…」旁的页码箭头。上下滚动切换风格，右键选择布局和刷新间隔。
+- **CPU 与内存**　点读数查看前 15 项，支持按应用汇总、展开和确认退出。带锁项目只读。CPU 按整机计算，10 核机器的一个核心满载约占 10%。目前仅基础款 M5 在测点有效时显示摄氏度，其他机型保留系统热状态。
+- **网速与电池**　点下载区看双向流量，点功率区看整机估计功耗、电池充放电和可用的时间估计。传感器缺失时会降级显示。
+- **持续高占用提醒**　每约 10 秒检查一次可读进程。单个进程连续 3 分钟每段平均都超过整机 CPU 的 20% 时提示。可忽略或关闭，不会自动结束应用。
 
-脚本无需管理员权限，不联网，不覆盖同名应用。只安装不启动可用 `bash install.sh --no-open`。
+![十套横版的 CPU 和内存页，使用示例数据](Styles-Wide.png)
 
-**升级旧版**　先退出旧版，把旧应用移到其他目录留作备份，再用新版完整项目安装。安装到原路径可沿用已有设置。
+[首页窄版](Styles-Compact.png)　·　[网速与电池横版](Network-Wide.png)　·　[网速与电池窄版](Network-Compact.png)
 
-**仅下载应用**　[Apple Silicon 应用压缩包](https://github.com/XIAONAN0322/MacDeskMonitor/raw/refs/heads/main/MacDeskMonitor-1.9-arm64.zip) · [SHA-256 校验值](SHA256SUMS)
+## 系统提示与源码
 
-应用使用本地签名，未经 Apple 公证。macOS 可能拦截从网上下载的预编译版本。可使用 Apple 命令行工具在完整项目目录运行 `bash install.sh --source` 本机编译。如果同名应用已安装，请先移走旧版。无需关闭安全检查。
+应用为本地签名，未经 Apple 公证。若 macOS 拦截，请核实下载来源。已安装 Apple Swift 命令行工具的用户可检查脚本后在完整安装包目录运行 `bash install.sh --update --source`，由本机测试并编译。请保留系统安全设置。GitHub 自动生成的 Source code 压缩包主要用于开发。
 
-## 使用
+项目根目录支持 `bash test.sh` 和 `bash build.sh "$HOME/Desktop/本机监控.app"`，构建目标须为空。原生应用安装后，历史采样只保存在内存，重启后重新积累。需要登录自启可在菜单勾选。卸载前先取消登录自启并退出，再移走应用。
 
-- 点 CPU 查看进程排行。整机满载为 100%，10 核机型的一个核心满载约占 10%。
-- 点内存查看各项用量和百分比。判断是否需要关闭应用时，先看内存压力。
-- 开启「只看应用」合并可识别的辅助进程。可选多个应用并确认正常退出。请先保存工作，带锁项目只读。
-- 拖动卡片调整位置，右键切换布局、置顶和刷新间隔。若需要自启，可在菜单里勾选「登录时启动」。
-- 卸载时先取消「登录时启动」，退出本机监控，再移走应用。[使用说明](使用说明.md)
-
-## 开发与许可
-
-项目使用 Swift、AppKit 和 SwiftUI。单独测试可运行 `bash test.sh`。要编译到指定的空闲路径，可运行 `bash build.sh "$HOME/Desktop/本机监控.app"`。源码包内的脚本使用 bash 调用，无需修改文件权限。
-
-[GPL-3.0 许可](LICENSE) · [图标和字体来源及声明](NOTICE.md)
+[GPL-3.0 许可](LICENSE)　·　[资源与声明](NOTICE.md)

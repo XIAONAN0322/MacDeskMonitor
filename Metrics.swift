@@ -53,6 +53,16 @@ struct Reading {
     var pressure = Pressure.unknown
     var load: Double?
     var heat = ProcessInfo.ThermalState.nominal
+    var temperature: CPUTemperature?
+    var traffic=Traffic()
+    var power=Energy()
+    var heatLabel: String {
+        guard let temperature else { return "热状态"+heatText }
+        return temperature.averageText+" "+heatText
+    }
+    var thermalDetail: String {
+        (temperature.map { $0.summary+" · " } ?? "")+"热状态"+heatText
+    }
     var heatText: String {
         switch heat { case .nominal: return "正常"; case .fair: return "温热"; case .serious: return "偏热"; case .critical: return "高温"; @unknown default: return "未知" }
     }
@@ -92,10 +102,10 @@ final class Metrics {
         previous=nil
         lastTime=0
     }
-    @discardableResult func sample() -> Reading {
+    @discardableResult func sample(temperature: CPUTemperature? = nil, traffic:Traffic=Traffic(), power:Energy=Energy()) -> Reading {
         let now = ProcessInfo.processInfo.systemUptime
         if now-lastTime>12 || (history.last.map { Date().timeIntervalSince($0.date)>12 } ?? false) { reset() }
-        var r=Reading()
+        var r=Reading(temperature:temperature,traffic:traffic,power:power)
         let current=ticks()
         if let previous, let current { r.distribution=current.distribution(since:previous) }
         previous=current

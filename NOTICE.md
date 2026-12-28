@@ -1,12 +1,12 @@
 # MacDeskMonitor · 本机监控
 
-本仓库的程序源码以 [GNU General Public License v3.0](LICENSE)（SPDX 标识 GPL-3.0-only）发布。此软件按现状提供，无任何担保。独立构建脚本和对应源码见 https://github.com/XIAONAN0322/MacDeskMonitor 。
+本仓库的程序源码以 [GNU General Public License v3.0](LICENSE)（SPDX 标识 GPL-3.0-only）发布。此软件按现状提供，无任何担保。安装包附有源码及独立构建脚本 build.sh。
 
-1.9 版提供十套风格、菜单预览、滚动切换和最近一分钟的峰值读数。预览图中的读数是示例。
+1.13 起使用为本项目新设计的应用图标。正式安装包支持保留设置升级与回退。基础款 M5 的测点标识参考 [Stats 的实机测量记录](https://github.com/exelban/stats/pull/3027)，并在本机逐项验证。风格对比图中的读数是示例。
 
 ## 第三方资源
 
-- 图标来自 [Node Console](https://github.com/2993845045zhy/node-console) 的 macOS 应用图标集，使用 macOS 的 iconutil 转换为 Monitor.icns。[上游 GPL-3.0 许可](Resources/Node-LICENSE)。
+- 旧版图标来自 [Node Console](https://github.com/2993845045zhy/node-console) 的 macOS 应用图标集，保留原有许可声明。[上游 GPL-3.0 许可](Resources/Node-LICENSE)。
 - Node Console 对部分图标等素材注明了 Strata 来源，版权归 2026 Niko1221 和 Strata 贡献者所有。保留其 [MIT 声明](Resources/Strata-MIT.txt)。
 - 数字字体 NodeOutfit-Black.ttf 沿用 Node Console 中的 Outfit 版本，版权归 2021 The Outfit Project Authors 所有。[字体项目](https://github.com/Outfitio/Outfit-Fonts) · [SIL Open Font License 1.1](Resources/OFL.txt)。
 

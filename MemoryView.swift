@@ -143,6 +143,7 @@ struct MemoryView: View {
                 Text("整机 CPU").font(.system(size:16,weight:.semibold))
                 Spacer()
                 Text(Metrics.chip+" · \(Metrics.cores) 核").font(.system(size:12,weight:.medium)).foregroundStyle(.secondary)
+                    .help("1 个核心满载约占 "+cpuShare(1/Double(Metrics.cores)))
                 HStack(spacing:5) {
                     Circle().fill(heat).frame(width:6,height:6)
                     Text("热状态"+r.heatText).font(.system(size:11,weight:.semibold))
@@ -153,8 +154,19 @@ struct MemoryView: View {
                 Text(cpuShare(r.cpu)).font(.system(size:25,weight:.bold,design:.rounded))
                 Text("使用中").font(.system(size:12,weight:.medium)).foregroundStyle(.secondary)
                 Spacer()
-                Text("1 个核心满载约占 "+cpuShare(1/Double(Metrics.cores)))
-                    .font(.system(size:11.5)).foregroundStyle(.secondary)
+                if let t=model.temperature {
+                    HStack(spacing:5) {
+                        Image(systemName:"thermometer.medium").foregroundStyle(heat)
+                        Text("平均").foregroundStyle(.secondary)
+                        Text(t.averageText).fontWeight(.semibold).foregroundStyle(Color(nsColor:t.averageBand.ink(dark:scheme == .dark)))
+                        Text("最热").foregroundStyle(.secondary).padding(.leading,5)
+                        Text(t.hottestText).fontWeight(.semibold).foregroundStyle(Color(nsColor:t.hottestBand.ink(dark:scheme == .dark)))
+                    }.font(.system(size:12)).lineLimit(1).help(t.hint)
+                     .accessibilityElement(children:.combine)
+                } else {
+                    Text("1 个核心满载约占 "+cpuShare(1/Double(Metrics.cores)))
+                        .font(.system(size:11.5)).foregroundStyle(.secondary)
+                }
             }.monospacedDigit()
             GeometryReader { proxy in
                 HStack(spacing:0) {
