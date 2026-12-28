@@ -18,7 +18,39 @@ import Darwin
         }
         let keys = CPUThermometer.keys(for:"M5")
         precondition(keys.count == 10 && Set(keys).count == 10 && keys.allSatisfy { $0.utf8.count == 4 })
-        precondition(CPUThermometer.keys(for:"M5 Max").isEmpty && CPUThermometer.keys(for:"Mac").isEmpty)
+        let families = ["M1":10, "M2":12, "M3":16, "M4":12, "M5":10, "M6":18]
+        for (family,base) in families {
+            for suffix in (family == "M6" ? [""] : [""," Pro"," Max"]) {
+                let sku = family + suffix
+                let probes = CPUThermometer.keys(for:"  Apple  " + sku + "  ")
+                precondition(Metrics.badge(sku) == family)
+                precondition(probes.count == ((family == "M5" && suffix != "") ? 18:base))
+                precondition(Set(probes).count == probes.count)
+                precondition(probes.allSatisfy { $0.utf8.count == 4 && !$0.hasPrefix("Tg") })
+                let ids=probes.map{$0.utf8.reduce(UInt32(0)){ ($0 << 8) | UInt32($1) }}
+                var scratch=[Double]()
+                let data=Dictionary(uniqueKeysWithValues:zip(ids,ids.indices.map{Double(40+$0)}))
+                let t=CPUThermometer.sample(ids,buffer:&scratch) {data[$0]}
+                precondition(t?.count == probes.count && t?.mean == 40 + Double(ids.count-1)/2)
+                let partial=CPUThermometer.sample(ids,buffer:&scratch) { id in
+                    if id == ids[0] {return nil}
+                    if id == ids[1] {return .nan}
+                    if id == ids[2] {return 0}
+                    return data[id]
+                }
+                precondition(partial?.count == probes.count - 3 && partial?.hottest == t?.hottest)
+                precondition(CPUThermometer.sample(ids,buffer:&scratch) { data[$0]! < 44 ? 30 : nil } == nil)
+                precondition(CPUThermometer.sample(ids,buffer:&scratch) { _ in 999 } == nil)
+            }
+        }
+        precondition(CPUThermometer.keys(for:"M5 Pro").contains("Tp0O"))
+        precondition(!CPUThermometer.keys(for:"M5 Max").contains("Tp12"))
+        precondition(CPUThermometer.keys(for:"M6").contains("Te07"))
+        for unknown in ["Mac", "M50", "M6 Unknown", "M5 Ultra", "Apple M7", ""] {
+            precondition(CPUThermometer.keys(for:unknown).isEmpty)
+        }
+        precondition(Energy(systemW:15).level == "—" && Energy(systemW:15).watts == 15)
+        print("16 种芯片型号模拟通过，验证型号、有效测点均值、局部失效、整组缺失、未知型号与无电池回退")
         for bad in [Double.nan,.infinity,-1,0,131] {
             precondition(CPUTemperature([77,bad]) == nil)
         }
