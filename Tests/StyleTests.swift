@@ -51,6 +51,10 @@ import AppKit
         precondition(scroll.step(x:0,y:-1,precise:false,phase:[],time:2)==1)
         precondition(scroll.step(x:0,y:-1,precise:false,phase:[],time:2.06)==nil)
         precondition(scroll.step(x:0,y:1,precise:false,phase:[],time:2.32) == -1)
+        for dark in [true,false] {
+            let colors=TemperatureBand.allCases.map { $0.ink(dark:dark) }
+            precondition(Set(colors).count==4)
+        }
         let skins=CardSkin.allCases
         precondition(skins.count==10 && Set(skins.map(\.title)).count==10)
         for (i,skin) in skins.enumerated() {
@@ -63,8 +67,26 @@ import AppKit
         try card.snapshot(file)
         let metrics=desk.metrics
         metrics.sample()
+        card.update()
+        precondition(!card.health(true).contains("°C") && card.health(true).contains("热状态"))
         Thread.sleep(forTimeInterval:0.15)
-        metrics.sample()
+        metrics.sample(temperature:CPUTemperature([100,110]))
+        card.update()
+        precondition(card.health(true).hasPrefix("105°C") && !card.health(false).contains("°C"))
+        precondition(card.toolTip?.contains("最热 110°C")==true)
+        precondition((card.accessibilityValue() as? String)?.contains("105°C")==true)
+        desk.menuNeedsUpdate(desk.options)
+        precondition(desk.options.items.contains { $0.title.contains("平均 105°C") && $0.title.contains("最热 110°C") })
+        var opened=[String]()
+        desk.openPage={opened.append($0.absoluteString);return true}
+        for title in ["获取最新版本","查看更新日志"] {
+            let index=desk.options.indexOfItem(withTitle:title)
+            precondition(index>=0 && desk.options.item(at:index)?.isEnabled==true)
+            desk.options.performActionForItem(at:index)
+        }
+        precondition(opened==["https://github.com/XIAONAN0322/MacDeskMonitor/releases/latest",
+                              "https://github.com/XIAONAN0322/MacDeskMonitor/blob/main/CHANGELOG.md"])
+        print("菜单仅在点击时请求浏览器打开正式版和更新日志")
         var hits=[Ranking]()
         card.openRanking={ hits.append($0) }
         for layout in Card.Layout.allCases {
@@ -102,7 +124,7 @@ import AppKit
                         precondition(card.ranking(at:.init(x:area.maxX-1,y:area.midY)) == (area==card.cpuArea ? .cpu:.memory))
                     }
                     let buttons=card.accessibilityChildren() as! [NSAccessibilityElement]
-                    precondition(buttons.count==3)
+                    precondition(buttons.count==4)
                     hits.removeAll()
                     for button in buttons.prefix(2) {precondition(button.accessibilityPerformPress())}
                     precondition(hits == [.cpu,.memory])
@@ -115,6 +137,8 @@ import AppKit
             }
         }
         precondition(prefs.integer(forKey:"seconds")==1 && prefs.integer(forKey:"layout")==1 && prefs.integer(forKey:"style")==2)
+        try SignalTests.run(desk,file:file)
+        precondition(opened.count==2)
         print("10 套风格 × 2 种布局 × 深浅色，菜单预览与取消、选中、偏好恢复、滚动和点击区测试通过")
     }
 }

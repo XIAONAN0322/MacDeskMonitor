@@ -4,6 +4,32 @@ import Darwin
 // Synthetic values only. No running applications or quit requests.
 @main struct RankingTests {
     static func main() {
+        let boundaries:[(Double,TemperatureBand)] = [(32,.green),(59.49,.green),(59.5,.yellow),
+            (74.49,.yellow),(74.5,.orange),(85,.orange),(94.49,.orange),(94.5,.red),(105,.red)]
+        for (degrees,expected) in boundaries {
+            let reading=CPUTemperature([degrees])!
+            precondition(reading.averageBand == expected && reading.hottestBand == expected)
+        }
+        let mixed=CPUTemperature([54,96])!
+        precondition(mixed.averageBand == .orange && mixed.hottestBand == .red)
+        for state in [ProcessInfo.ThermalState.nominal,.fair,.serious,.critical] {
+            let r=Reading(heat:state,temperature:mixed)
+            precondition(r.heatLabel == "75°C "+r.heatText && r.temperature?.averageBand == .orange)
+        }
+        let keys = CPUThermometer.keys(for:"M5")
+        precondition(keys.count == 10 && Set(keys).count == 10 && keys.allSatisfy { $0.utf8.count == 4 })
+        precondition(CPUThermometer.keys(for:"M5 Max").isEmpty && CPUThermometer.keys(for:"Mac").isEmpty)
+        for bad in [Double.nan,.infinity,-1,0,131] {
+            precondition(CPUTemperature([77,bad]) == nil)
+        }
+        precondition(CPUTemperature([]) == nil)
+        let temp=CPUTemperature([50.5,69.5,90])!
+        precondition(temp.mean == 70 && temp.averageText == "70°C" && temp.hottestText == "90°C")
+        var reading=Reading(heat:.serious,temperature:temp)
+        precondition(reading.heatLabel == "70°C 偏热" && reading.thermalDetail.contains("最热 90°C"))
+        reading.temperature=nil
+        precondition(reading.heatLabel == "热状态偏热" && !reading.thermalDetail.contains("°C"))
+        print("温度均值、最热测点、缺失与异常值回退测试通过")
         let h0=Counters(user:UInt32.max,system:1,idle:1,nice:1)
         let h1=Counters(user:2,system:3,idle:6,nice:1)
         let parts=h1.distribution(since:h0)!
