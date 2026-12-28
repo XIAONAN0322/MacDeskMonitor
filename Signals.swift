@@ -138,16 +138,29 @@ final class PowerMeter {
     private var service:io_service_t=0
     private var last = -100.0
     private var cached=Energy()
+    private var smc: SMCReader?
+    private var retryAfter = 0.0
+    // Desktops can expose system watts even with no AppleSmartBattery.
+    private func fallbackWatts(at now:Double) -> Double? {
+        guard now >= retryAfter else {return nil}
+        if smc == nil {smc = SMCReader(keys:["PSTR"])}
+        if let watts=smc?.systemWatts() {return watts}
+        smc=nil
+        retryAfter=now+60
+        return nil
+    }
     deinit {reset()}
     func reset() {
         if service != 0 {IOObjectRelease(service);service=0}
         last = -100
+        smc=nil
+        retryAfter=0
     }
     func read(at now:Double,active:Bool)->Energy {
         guard now-last >= (active ? 1.9:4.8) else {return cached}
         last=now
         if service==0 { service=IOServiceGetMatchingService(kIOMainPortDefault,IOServiceMatching("AppleSmartBattery")) }
-        guard service != 0 else {cached=Energy();return cached}
+        guard service != 0 else {cached=Energy(systemW:fallbackWatts(at:now));return cached}
         func get(_ key:String)->AnyObject? {
             IORegistryEntryCreateCFProperty(service,key as CFString,kCFAllocatorDefault,0)?.takeRetainedValue()
         }
@@ -158,6 +171,7 @@ final class PowerMeter {
         }
         let telemetry=get("PowerTelemetryData") as? NSDictionary
         cached=Energy.parse(p,load:(telemetry?["SystemLoad"] as? NSNumber)?.doubleValue)
+        if cached.systemW == nil {cached.systemW=fallbackWatts(at:now)}
         if p.isEmpty && telemetry==nil {IOObjectRelease(service);service=0}
         return cached
     }

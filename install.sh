@@ -3,8 +3,8 @@
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 cd -P "$(dirname "$0")"
-version=1.13
-build=15
+version=1.14
+build=16
 identifier=local.macwinstation.NodeMac
 payload="$PWD"
 if [[ -d "$PWD/文件" ]]; then payload="$PWD/文件"; fi

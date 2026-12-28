@@ -72,11 +72,23 @@ final class Metrics {
     static let giB = 1073741824.0
     static let total = Double(ProcessInfo.processInfo.physicalMemory) / giB
     static let cores = ProcessInfo.processInfo.processorCount
+    // Retain the exact model for the menu and for matching sensor families.
+    static func modelName(_ brand: String) -> String {
+        var parts = brand.split(whereSeparator: { $0.isWhitespace })
+        if parts.first == "Apple" { parts.removeFirst() }
+        return parts.isEmpty ? "Mac" : parts.joined(separator: " ")
+    }
+    static func badge(_ model: String) -> String {
+        guard let family = model.split(separator: " ").first,
+              family.first == "M", family.count > 1, family.dropFirst().allSatisfy({$0.isNumber}) else {return model}
+        return String(family)
+    }
+    static let chipBadge = badge(chip)
     static let chip: String = {
         var bytes=[CChar](repeating: 0, count: 160)
         var size=bytes.count
         guard sysctlbyname("machdep.cpu.brand_string", &bytes,&size,nil,0)==0 else {return "Mac"}
-        return String(cString:bytes).replacingOccurrences(of:"Apple ", with:"")
+        return modelName(String(cString:bytes))
     }()
     private let port = mach_host_self()
     private var previous: Counters?

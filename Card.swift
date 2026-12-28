@@ -374,7 +374,7 @@ func gb(_ number: Double?) -> String {
             foot("压缩",gb(r.compressed),13,113)
             foot("交换",gb(r.swap),13,130)
         } else {
-            let chip=Metrics.chip
+            let chip=Metrics.chipBadge
             let size=NSFont.systemFont(ofSize:10,weight:.bold)
             if (chip as NSString).size(withAttributes:[.font:size]).width<=22 {
                 fill(.init(x:12,y:94,width:26,height:16),ink.withAlphaComponent(0.09),4)
